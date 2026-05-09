@@ -35,6 +35,10 @@
 .vscode/
 mypath.json
 
+# Personal data — never commit
+InputFiles/Initialisation/personal_config.csv
+InputFiles/Exception_csv/
+
 # Allow .gitkeep files everywhere
 !.gitkeep
 

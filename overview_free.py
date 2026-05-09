@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 from datetime import datetime
 import dash_bootstrap_components as dbc
 from dash import Input, Output, html, dcc, dash
-from main_pandas_exceptions import main
+from main_pandas_exceptions import main, _pipeline_messages
 from buy_vs_rent import calculate_mortgage_schedule, calculate_property_investment_summary, simulate_rent_vs_investment
 from dash.dash_table import DataTable, Format
 from scipy.optimize import root
@@ -21,7 +21,13 @@ from pathlib import Path
 
 cwd = os.getcwd()
 path = Path(cwd) / "datasets"
+
+print("⏳ Processing bank data (this may take a moment)...")
 main(cwd)
+print("✅ Data pipeline complete — starting dashboard")
+
+# Shared constant for investment deposit description filter
+INVESTMENT_DESC_FILTER = "degiro|interactive brockers"
 
 # Load CSVs once at startup
 _df_category_raw = pd.read_csv(path / "spent_category.csv")
@@ -77,26 +83,36 @@ def generate_months():
     current_year = current_date.year
     current_month = current_date.month
 
-    # Define the range of months from October 2021 to December 2024
-    start_year = 2021
-    start_month = 9
+    # Derive start date from bank_init.csv "Start Date Dashboard" row
+    init_path = Path(cwd) / "InputFiles" / "Initialisation" / "bank_init.csv"
+    start_year, start_month_val = 2021, 9  # fallback
+    if init_path.exists():
+        try:
+            df_init = pd.read_csv(init_path)
+            row = df_init[df_init["Description"] == "Start Date Dashboard"]
+            if not row.empty:
+                dt = pd.to_datetime(row["Date"].iloc[0], format='%d/%m/%Y')
+                start_year = dt.year
+                start_month_val = dt.month
+        except Exception:
+            pass
+
     end_year = current_date.year + 1
     end_month = 12
 
     months = {}
-    index = 9  # Start index for October 2021
+    index = start_month_val
     for year in range(start_year, end_year + 1):
         for month in range(1, 13):
-            if year == start_year and month < start_month:
+            if year == start_year and month < start_month_val:
                 continue
             if year == end_year and month > end_month:
                 continue
             months[index] = f"{year}-{month:02d}"
             index += 1
 
-    # Set max value based on the current month/year
     max_value = (current_year - start_year) * 12 + (current_month) + 1
-    return months, max_value, start_month
+    return months, max_value, start_month_val
 
 # Get month labels and maximum value
 months, max_value, start_month = generate_months()
@@ -119,12 +135,26 @@ def bvr_input(label, id_name, default_value, step=0.01):
                   style={'backgroundColor': '#444444', 'color': 'white', 'border': '1px solid #555', 'width': '100%'})
     ], style={'padding': '8px', 'display': 'inline-block', 'width': '30%', 'minWidth': '200px'})
 
+# Build status banner from pipeline messages
+def _build_status_banner():
+    if not _pipeline_messages:
+        return html.Div()
+    items = []
+    for m in _pipeline_messages:
+        color = '#FF4444' if m['level'] == 'warning' else '#aaaaaa'
+        items.append(html.Div(m['msg'], style={'color': color, 'fontSize': '11px'}))
+    return html.Details([
+        html.Summary("📋 Data pipeline log", style={'color': 'white', 'cursor': 'pointer', 'fontSize': '12px'}),
+        html.Div(items, style={'padding': '5px 15px'})
+    ], style={'backgroundColor': '#2a2a2a', 'padding': '8px', 'borderRadius': '5px', 'marginBottom': '10px'})
+
 tab_finance = html.Div(
     children=[
         html.Div(id="app_init"),
         
         # Dark background for the entire app
         html.Div(style={'backgroundColor': '#1a1a1a', 'padding': '20px'}, children=[
+            _build_status_banner(),
             # First row with controls
             dbc.Row(
                 [
@@ -147,7 +177,7 @@ tab_finance = html.Div(
                             className="h-100",  # Make card take full height
                             style={'fontSize': '12px', 'backgroundColor': '#333333'},
                         ),
-                        width=2,
+                        width=3,
                     ),
                     dbc.Col(
                         dbc.Card(
@@ -167,7 +197,7 @@ tab_finance = html.Div(
                                     ),
                                 ]
                             ),
-                            className="h-100",  # Make card take full height
+                            className="h-100",
                             style={'fontSize': '12px', 'backgroundColor': '#333333'},
                         ),
                         width=1,
@@ -192,7 +222,7 @@ tab_finance = html.Div(
                                     ),
                                 ]
                             ),
-                            className="h-100",  # Make card take full height
+                            className="h-100",
                             style={'fontSize': '12px', 'backgroundColor': '#333333'},
                         ),
                         width=2,
@@ -251,7 +281,7 @@ tab_finance = html.Div(
                             className="h-100",  # Make card take full height
                             style={'fontSize': '12px', 'backgroundColor': '#333333'},
                         ),
-                        width=6,
+                        width=5,
                     ),
                 ],
                 className="mb-4",  # Add margin-bottom to separate the row
@@ -522,42 +552,61 @@ tab_buy_vs_rent = html.Div(style={'backgroundColor': '#1a1a1a', 'padding': '20px
 ])
 
 # Load trade data once at startup for the per-stock buy overlay
-_df_ib_degiro_raw = pd.read_csv(path / "IB_degiro.csv")
-_df_ib_degiro_raw["Date"] = pd.to_datetime(_df_ib_degiro_raw["Date"])
+_STOCK_DATA_AVAILABLE = False
+_cash_float = 0.0
+try:
+    _ib_degiro_path = path / "IB_degiro.csv"
+    if _ib_degiro_path.exists():
+        _df_ib_degiro_raw = pd.read_csv(_ib_degiro_path)
+        _df_ib_degiro_raw["Date"] = pd.to_datetime(_df_ib_degiro_raw["Date"])
+        if not _df_ib_degiro_raw.empty:
+            _STOCK_DATA_AVAILABLE = True
+    else:
+        _df_ib_degiro_raw = pd.DataFrame(columns=["Date","Symbol","Stock Quantity","Close_CHF","Dividends_tot","total_chf","total_chf_constant"])
+except Exception as e:
+    print(f"Warning: Could not load IB_degiro.csv: {e}")
+    _df_ib_degiro_raw = pd.DataFrame(columns=["Date","Symbol","Stock Quantity","Close_CHF","Dividends_tot","total_chf","total_chf_constant"])
 
-# Build buy points from raw IB + Degiro trade files
+# Load auxiliary stock CSVs once at startup
+_df_snp_raw = pd.DataFrame(columns=["Date","stock_chf_tot","stock_usd_tot"])
+_snp_path = path / "snp500.csv"
+if _snp_path.exists():
+    try:
+        _df_snp_raw = pd.read_csv(_snp_path)
+        _df_snp_raw["Date"] = pd.to_datetime(_df_snp_raw["Date"])
+    except Exception:
+        pass
+
+_cash_path = path / "IB_degiro_cash.csv"
+if _cash_path.exists():
+    try:
+        _df_cash = pd.read_csv(_cash_path)
+        _cash_float = float(_df_cash["Total"].iloc[0])
+    except Exception:
+        pass
+
+# Build buy/sell points from split-adjusted trade data
 def _load_trade_points():
-    from degiro_IB import read_IB, read_degiro
-    trades = []
-    try:
-        ib_files = [f for f in os.listdir(Path(cwd) / "InputFiles" / "IB") if f.endswith(".csv")]
-        ib_year_files = [f for f in ib_files if f[:-4].isdigit()]
-        if ib_year_files:
-            df_ib = read_IB(ib_year_files)
-            trades.append(df_ib)
-    except Exception:
-        pass
-    try:
-        df_deg = read_degiro()
-        if df_deg is not None and not df_deg.empty:
-            trades.append(df_deg)
-    except Exception:
-        pass
-    if trades:
-        df_trades = pd.concat(trades, ignore_index=True)
+    trades_path = path / "trades_split_adjusted.csv"
+    if trades_path.exists():
+        df_trades = pd.read_csv(trades_path)
         df_trades["Date"] = pd.to_datetime(df_trades["Date"])
         df_trades["Quantity"] = pd.to_numeric(df_trades["Quantity"], errors="coerce")
-        return df_trades[["Date", "Symbol", "Quantity", "Asset Category"]].copy()
-    return pd.DataFrame(columns=["Date", "Symbol", "Quantity", "Asset Category"])
+        return df_trades
+    return pd.DataFrame(columns=["Date", "Symbol", "Quantity"])
 
 _df_trades = _load_trade_points()
 
 # Get stock symbols for dropdown, default to largest position
-_stock_symbols = sorted(_df_ib_degiro_raw["Symbol"].dropna().unique().tolist())
-_latest_date = _df_ib_degiro_raw["Date"].max()
-_df_latest_pos = _df_ib_degiro_raw[_df_ib_degiro_raw["Date"] == _latest_date].copy()
-_df_latest_pos["value"] = _df_latest_pos["Stock Quantity"].fillna(0) * _df_latest_pos["Close_CHF"].fillna(0)
-_default_stock = _df_latest_pos.groupby("Symbol")["value"].sum().idxmax() if not _df_latest_pos.empty else (_stock_symbols[0] if _stock_symbols else None)
+if _STOCK_DATA_AVAILABLE:
+    _stock_symbols = sorted(_df_ib_degiro_raw["Symbol"].dropna().unique().tolist())
+    _latest_date = _df_ib_degiro_raw["Date"].max()
+    _df_latest_pos = _df_ib_degiro_raw[_df_ib_degiro_raw["Date"] == _latest_date].copy()
+    _df_latest_pos["value"] = _df_latest_pos["Stock Quantity"].fillna(0) * _df_latest_pos["Close_CHF"].fillna(0)
+    _default_stock = _df_latest_pos.groupby("Symbol")["value"].sum().idxmax() if not _df_latest_pos.empty else None
+else:
+    _stock_symbols = []
+    _default_stock = None
 
 tab_investment = html.Div(style={'backgroundColor': '#1a1a1a', 'padding': '20px'}, children=[
     html.H2("Investment Portfolio Analysis", className="text-white", style={'textAlign': 'center'}),
@@ -879,14 +928,51 @@ def main_graphs( spent_aggregation, catgory_include, slider_date):
     df_kontostand["cum"] = (df_kontostand["cum"]/1000).round(1)*1000
     df_kontostand = df_kontostand[(df_kontostand["Date"] >= start_date_str) & (df_kontostand["Date"] <= end_date_str)].copy()
 
-    df_cum = df_cum.groupby(["year", "month","Date"], as_index=False)[["Amount"]].sum()  # ,'category_name'
+    df_cum = df_cum.groupby(["year", "month","Date"], as_index=False)[["Amount"]].sum()
     df_cum["cum"] = df_cum['Amount'].cumsum()
     df_cum["cum"] = (df_cum["cum"]/1000).round(1)*1000
     df_cum["Amount"] = df_cum["Amount"].round(0)
 
-    df_cum_2a = df_cum_2a.groupby(["year", "month","Date"], as_index=False)[["Amount"]].sum()  # ,'category_name'
+    df_cum_2a = df_cum_2a.groupby(["year", "month","Date"], as_index=False)[["Amount"]].sum()
     df_cum_2a["cum"] = df_cum_2a['Amount'].cumsum()
     df_cum_2a["cum"] = (df_cum_2a["cum"] / 1000).round(1) * 1000
+
+    # Total wealth = Konto stand + portfolio value + broker cash + pillar 3a
+    # Compute directly from components, not from Income cum
+    df_portfolio_daily = _df_ib_degiro_raw.groupby("Date", as_index=False)[["total_chf"]].sum().sort_values("Date")
+    df_portfolio_daily["portfolio_plus_cash"] = df_portfolio_daily["total_chf"] + _cash_float
+    df_portfolio_monthly = df_portfolio_daily[["Date", "portfolio_plus_cash"]].set_index("Date").resample("MS").last().reset_index().dropna()
+
+    # Pillar 3a: transactions categorised as "investment" with Viac/3a in description
+    df_3a = _df_all_raw[_df_all_raw["Description"].str.lower().str.contains("viac|3a", case=False, na=False)].copy()
+    if not df_3a.empty:
+        df_3a["day"] = 1
+        df_3a["Date"] = pd.to_datetime(df_3a[["year", "month", "day"]])
+        df_3a_monthly = df_3a.groupby("Date", as_index=False)[["Amount"]].sum().sort_values("Date")
+        df_3a_monthly["pillar3a_cum"] = (df_3a_monthly["Amount"] * -1).cumsum()
+    else:
+        df_3a_monthly = pd.DataFrame({"Date": pd.Series(dtype="datetime64[ns]"), "pillar3a_cum": pd.Series(dtype="float")})
+
+    df_wealth = pd.merge(df_kontostand[["Date", "cum"]], df_portfolio_monthly, on="Date", how="left")
+    df_wealth = pd.merge(df_wealth, df_3a_monthly[["Date", "pillar3a_cum"]], on="Date", how="left")
+    df_wealth["portfolio_plus_cash"] = df_wealth["portfolio_plus_cash"].ffill().fillna(0)
+    df_wealth["pillar3a_cum"] = df_wealth["pillar3a_cum"].ffill().fillna(0)
+    df_wealth["total_wealth"] = df_wealth["cum"] + df_wealth["portfolio_plus_cash"] + df_wealth["pillar3a_cum"]
+
+    # Total wealth incl. 2a: Konto stand + portfolio + cash + pillar 3a + pillar 2a
+    df_2a_only = _df_category_raw.copy()
+    df_2a_only = df_2a_only[df_2a_only["category"] == "pillar2a"].copy()
+    df_2a_only.loc[:, "day"] = 1
+    df_2a_only["Date"] = pd.to_datetime(df_2a_only[["year", "month", "day"]])
+    df_2a_only = df_2a_only.groupby("Date", as_index=False)[["Amount"]].sum().sort_values("Date")
+    df_2a_only["pillar2a_cum"] = df_2a_only["Amount"].cumsum()
+    df_wealth_2a = pd.merge(df_kontostand[["Date", "cum"]], df_portfolio_monthly, on="Date", how="left")
+    df_wealth_2a = pd.merge(df_wealth_2a, df_3a_monthly[["Date", "pillar3a_cum"]], on="Date", how="left")
+    df_wealth_2a = pd.merge(df_wealth_2a, df_2a_only[["Date", "pillar2a_cum"]], on="Date", how="left")
+    df_wealth_2a["portfolio_plus_cash"] = df_wealth_2a["portfolio_plus_cash"].ffill().fillna(0)
+    df_wealth_2a["pillar3a_cum"] = df_wealth_2a["pillar3a_cum"].ffill().fillna(0)
+    df_wealth_2a["pillar2a_cum"] = df_wealth_2a["pillar2a_cum"].ffill().fillna(0)
+    df_wealth_2a["total_wealth"] = df_wealth_2a["cum"] + df_wealth_2a["portfolio_plus_cash"] + df_wealth_2a["pillar3a_cum"] + df_wealth_2a["pillar2a_cum"]
 
     graph_cum = go.Figure()
     graph_cum.add_trace(
@@ -903,16 +989,18 @@ def main_graphs( spent_aggregation, catgory_include, slider_date):
         go.Scatter(
             x=df_cum["Date"],
             y=df_cum["cum"],
-            name="cumulative",
+            name="Income cum",
             yaxis='y2',
+            line=dict(color="#1f77b4"),
         )
     )
     graph_cum.add_trace(
         go.Scatter(
             x=df_cum_2a["Date"],
             y=df_cum_2a["cum"],
-            name="incl. 2a",
+            name="Income cum (incl. 2a)",
             yaxis='y2',
+            line=dict(color="#1f77b4", dash="dot"),
         )
     )
 
@@ -924,6 +1012,24 @@ def main_graphs( spent_aggregation, catgory_include, slider_date):
             yaxis='y1',
         )
     )
+    graph_cum.add_trace(
+        go.Scatter(
+            x=df_wealth["Date"],
+            y=df_wealth["total_wealth"],
+            name="Total wealth",
+            yaxis='y2',
+            line=dict(color="gold", width=2),
+        )
+    )
+    graph_cum.add_trace(
+        go.Scatter(
+            x=df_wealth_2a["Date"],
+            y=df_wealth_2a["total_wealth"],
+            name="Total wealth (incl. 2a)",
+            yaxis='y2',
+            line=dict(color="gold", width=2, dash="dot"),
+        )
+    )
     #graph_cum.update_traces(mode="lines", hovertemplate=None, line=dict(width=2))
     y1_max = math.ceil(max([df_kontostand["cum"].max(), df_cum["Amount"].max()]) / 5000) * 5000
     y1_min = math.floor(min([df_kontostand["cum"].min(), df_cum["Amount"].min()]) / 5000) * 5000
@@ -931,7 +1037,7 @@ def main_graphs( spent_aggregation, catgory_include, slider_date):
     y1_tickvals = [y1_min + (y1_max - y1_min) / tickmarks * i for i in range(len([0] * tickmarks))]
     y1_tickvals.append(y1_min)
     y1_tickvals.append(y1_max)
-    y2_max = math.ceil(df_cum_2a["cum"].max() / 5000) * 5000
+    y2_max = math.ceil(max([df_cum_2a["cum"].max(), df_wealth["total_wealth"].max(), df_wealth_2a["total_wealth"].max()]) / 5000) * 5000
     y2_min = math.floor(df_cum["cum"].min() / 5000) * 5000
     y2_tickvals = [y2_min + (y2_max - y2_min) / tickmarks * i for i in range(len([0] * tickmarks))]
     y2_tickvals.append(y2_min)
@@ -955,23 +1061,6 @@ def main_graphs( spent_aggregation, catgory_include, slider_date):
     )
 
     apply_dark_theme(treemap_graph, margin=dict(l=0, r=0, t=0, b=0))
-
-    df_category_sum = df_finance_raw
-    df_category_sum = df_category_sum[~((df_category_sum["category"] == "taxes")
-                              | (df_category_sum["category"] == "salary")
-                              | (df_category_sum["category"] == "pillar2a")
-                                | (df_category_sum["category"] == "investment"))].copy()
-    df_category_sum = df_category_sum.groupby(["Date","category"],as_index=False)[["Amount"]].sum()
-    df_category_sum = df_category_sum[~((df_category_sum["category"] == "others")&(df_category_sum["Amount"]>=8000))].copy()
-    df_category_sum_pivot = pd.pivot(df_category_sum, index=['Date'], columns="category", values="Amount")
-    df_category_sum_pivot.reset_index(inplace=True)  # drop frame pivot tables
-    df_category_sum_pivot = df_category_sum_pivot.fillna(0)
-    df_category_sum_melt = df_category_sum_pivot.melt(id_vars=["Date"], var_name="category", value_name="Amount")
-    df_category_sum = df_category_sum_melt
-    df_category_sum['3m_roll'] = df_category_sum.groupby('category')['Amount'].rolling(window=3).mean().reset_index(drop=True)
-    df_category_sum['6m_roll'] = df_category_sum.groupby('category')['Amount'].rolling(window=6).mean().reset_index(drop=True)
-    df_category_sum['12m_roll'] = df_category_sum.groupby('category')['Amount'].rolling(window=12).mean().reset_index(drop=True)
-    df_category_sum['24m_roll'] = df_category_sum.groupby('category')['Amount'].rolling(window=24).mean().reset_index(drop=True)
 
     return waterfall_finance, graph_cum, treemap_graph, df_finance_all.to_dict('records')
 
@@ -1171,24 +1260,25 @@ def update_compare(stock_details, slider_date, children):
     start_date_str = months[slider_date[0]] + '-01'  # First date
     end_date_str = months[slider_date[1]] + '-01'  # Last date
 
-    IB_degiro_path = path / "IB_degiro.csv"
-    snp_path = path / "snp500.csv"
-    cash_path = path / "IB_degiro_cash.csv"
+    if not _STOCK_DATA_AVAILABLE:
+        empty_fig = go.Figure()
+        apply_dark_theme(empty_fig)
+        empty_fig.add_annotation(text="No stock data available — run degiro_IB.py first",
+            xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font=dict(color="white", size=16))
+        return empty_fig, "N/A", "N/A", "XIRR: N/A"
 
-    df_IB_degiro = pd.read_csv(IB_degiro_path)
+    df_IB_degiro = _df_ib_degiro_raw.copy()
     df_spend_all = _df_all_raw.copy()
-    df_snp = pd.read_csv(snp_path)
-    df_cash = pd.read_csv(cash_path)
-    cash_float = df_cash["Total"].iloc[0]
+    df_snp = _df_snp_raw.copy()
+    cash_float = _cash_float
     stock_threshold_percent = 0.02
 
     top20_symbols, df_top20 = load_prep_data_deepfinder(df_IB_degiro)
 
     df_spend_investment = df_spend_all[
-        df_spend_all["Description"].str.lower().str.contains("degiro|interactive brockers", case=False, na=False)
+        df_spend_all["Description"].str.lower().str.contains(INVESTMENT_DESC_FILTER, case=False, na=False)
     ].copy()
 
-    df_IB_degiro["Date"] = pd.to_datetime(df_IB_degiro["Date"])
     df_spend_investment["day"] = 1
     df_spend_investment["Date"] = pd.to_datetime(df_spend_investment[["year", "month","day"]])
     df_snp["Date"] = pd.to_datetime(df_snp["Date"])
@@ -1514,14 +1604,17 @@ def update_yoy(category, children):
     Input('app_init', 'children'),
 )
 def update_investment_kpis(children):
+    if not _STOCK_DATA_AVAILABLE:
+        na = html.Span("N/A", style={'color': 'white', 'fontSize': '18px'})
+        return na, na, na, na
+
     df = _df_ib_degiro_raw.copy()
-    df_cash = pd.read_csv(path / "IB_degiro_cash.csv")
-    cash_float = float(df_cash["Total"].iloc[0])
+    cash_float = _cash_float
     df_spend_all = _df_all_raw.copy()
 
     # Total deposited
     df_invest = df_spend_all[
-        df_spend_all["Description"].str.lower().str.contains("degiro|interactive brockers", case=False, na=False)
+        df_spend_all["Description"].str.lower().str.contains(INVESTMENT_DESC_FILTER, case=False, na=False)
     ].copy()
     total_deposited = df_invest["Amount"].sum() * -1
 
@@ -1533,10 +1626,11 @@ def update_investment_kpis(children):
     total_gain = (portfolio_value + cash_float) - total_deposited
 
     # Unrealised: for each stock still held, (current_price - avg_buy_price) × held_qty
-    # Skip options (no purchase price available)
+    # Skip options (symbols with spaces like "AMZN 17JUN27 100 C")
     unrealised = 0
     held_symbols = df_latest[df_latest["value"].abs() > 1]["Symbol"].unique()
-    stock_trades = _df_trades[_df_trades["Asset Category"] == "Stocks"] if "Asset Category" in _df_trades.columns else _df_trades
+    held_symbols = [s for s in held_symbols if " " not in s]
+    stock_trades = _df_trades
     for symbol in held_symbols:
         sym_trades = stock_trades[stock_trades["Symbol"] == symbol].copy()
         if sym_trades.empty:
@@ -1579,8 +1673,7 @@ def update_investment_kpis(children):
     xirr_rate = compute_xirr(cf_dates, cf_amounts)
 
     # VT benchmark XIRR: same deposit cash flows, but terminal value = VT CHF on same date as portfolio
-    df_snp = pd.read_csv(path / "snp500.csv")
-    df_snp["Date"] = pd.to_datetime(df_snp["Date"])
+    df_snp = _df_snp_raw.copy()
     vt_on_portfolio_date = df_snp[df_snp["Date"] <= latest_date].sort_values("Date")
     vt_final = vt_on_portfolio_date["stock_chf_tot"].iloc[-1] if not vt_on_portfolio_date.empty else np.nan
     cf_dates_vt = df_invest_sum["Date"].tolist()
@@ -1605,12 +1698,15 @@ def update_investment_kpis(children):
     [Input('portfolio_view', 'value'), Input('app_init', 'children')],
 )
 def update_portfolio(view, children):
-    IB_degiro_path = path / "IB_degiro.csv"
-    cash_path = path / "IB_degiro_cash.csv"
-    df = pd.read_csv(IB_degiro_path)
-    df["Date"] = pd.to_datetime(df["Date"])
-    df_cash = pd.read_csv(cash_path)
-    cash_float = float(df_cash["Total"].iloc[0])
+    if not _STOCK_DATA_AVAILABLE:
+        empty_fig = go.Figure()
+        apply_dark_theme(empty_fig)
+        empty_fig.add_annotation(text="No stock data available",
+            xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font=dict(color="white", size=16))
+        return empty_fig, [], []
+
+    df = _df_ib_degiro_raw.copy()
+    cash_float = _cash_float
 
     latest_date = df["Date"].max()
     df_latest = df[df["Date"] == latest_date].copy()
@@ -1627,11 +1723,16 @@ def update_portfolio(view, children):
         df_alloc = df_alloc[df_alloc["pct"] >= 1].copy()
         if not df_small.empty:
             df_alloc.loc[len(df_alloc)] = {"Symbol": "Other (<1%)", "value": df_small["value"].sum(), "pct": df_small["pct"].sum()}
+        # Ensure Cash and Other appear last in the pie
+        sort_order = {"Cash": 1, "Other (<1%)": 2}
+        df_alloc["_sort"] = df_alloc["Symbol"].map(sort_order).fillna(0)
+        df_alloc = df_alloc.sort_values(["_sort", "value"], ascending=[True, False]).drop(columns="_sort")
         fig = go.Figure(go.Pie(
             labels=df_alloc["Symbol"], values=df_alloc["value"],
             textinfo="label+percent", hole=0.4,
             textfont=dict(size=9),
             domain=dict(x=[0, 0.6]),
+            sort=False,
         ))
         apply_dark_theme(fig,
             legend=dict(x=0.62, y=0.5, xanchor="left", yanchor="middle",
@@ -1643,7 +1744,7 @@ def update_portfolio(view, children):
     elif view == "per_stock_xirr":
         df_spend_all = _df_all_raw.copy()
         df_invest = df_spend_all[
-            df_spend_all["Description"].str.lower().str.contains("degiro|interactive brockers", case=False, na=False)
+            df_spend_all["Description"].str.lower().str.contains(INVESTMENT_DESC_FILTER, case=False, na=False)
         ].copy()
         df_invest["day"] = 1
         df_invest["Date"] = pd.to_datetime(df_invest[["year", "month", "day"]])
@@ -1688,7 +1789,7 @@ def update_portfolio(view, children):
     elif view == "rolling_xirr":
         df_spend_all = _df_all_raw.copy()
         df_invest = df_spend_all[
-            df_spend_all["Description"].str.lower().str.contains("degiro|interactive brockers", case=False, na=False)
+            df_spend_all["Description"].str.lower().str.contains(INVESTMENT_DESC_FILTER, case=False, na=False)
         ].copy()
         df_invest["day"] = 1
         df_invest["Date"] = pd.to_datetime(df_invest[["year", "month", "day"]])
@@ -1700,8 +1801,7 @@ def update_portfolio(view, children):
         df_monthly_val = df_portfolio.set_index("Date").resample("ME").last().reset_index().dropna()
 
         # VT benchmark values
-        df_snp = pd.read_csv(path / "snp500.csv")
-        df_snp["Date"] = pd.to_datetime(df_snp["Date"])
+        df_snp = _df_snp_raw.copy()
         df_snp_monthly = df_snp.set_index("Date").resample("ME").last().reset_index().dropna(subset=["stock_chf_tot"])
 
         xirr_dates, xirr_vals, xirr_vt_vals = [], [], []
@@ -1761,16 +1861,22 @@ def update_portfolio(view, children):
     [Input('portfolio_stock_details', 'value'), Input('app_init', 'children')],
 )
 def update_portfolio_ib(stock_details, children):
+    if not _STOCK_DATA_AVAILABLE:
+        empty_fig = go.Figure()
+        apply_dark_theme(empty_fig)
+        empty_fig.add_annotation(text="No stock data available",
+            xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font=dict(color="white", size=16))
+        return empty_fig
+
     df = _df_ib_degiro_raw.copy()
     df_spend_all = _df_all_raw.copy()
-    df_snp = pd.read_csv(path / "snp500.csv")
-    df_cash = pd.read_csv(path / "IB_degiro_cash.csv")
-    cash_float = float(df_cash["Total"].iloc[0])
+    df_snp = _df_snp_raw.copy()
+    cash_float = _cash_float
 
     top20_symbols, df_top20 = load_prep_data_deepfinder(df)
 
     df_invest = df_spend_all[
-        df_spend_all["Description"].str.lower().str.contains("degiro|interactive brockers", case=False, na=False)
+        df_spend_all["Description"].str.lower().str.contains(INVESTMENT_DESC_FILTER, case=False, na=False)
     ].copy()
     df_invest["day"] = 1
     df_invest["Date"] = pd.to_datetime(df_invest[["year", "month", "day"]])
@@ -1849,8 +1955,13 @@ def update_portfolio_ib(stock_details, children):
     [Input('stock_selector', 'value'), Input('app_init', 'children')],
 )
 def update_stock_price(symbol, children):
-    if not symbol:
-        return go.Figure()
+    if not symbol or not _STOCK_DATA_AVAILABLE:
+        empty_fig = go.Figure()
+        apply_dark_theme(empty_fig)
+        if not _STOCK_DATA_AVAILABLE:
+            empty_fig.add_annotation(text="No stock data available",
+                xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font=dict(color="white", size=16))
+        return empty_fig
 
     df_price = _df_ib_degiro_raw[_df_ib_degiro_raw["Symbol"] == symbol].copy()
     df_price = df_price.sort_values("Date").dropna(subset=["Close_CHF"])
@@ -1864,20 +1975,6 @@ def update_stock_price(symbol, children):
     df_all_trades = _df_trades[_df_trades["Symbol"] == symbol].copy()
     if not df_all_trades.empty:
         df_all_trades = df_all_trades.sort_values("Date")
-        # Adjust trade quantities for stock splits using split-adjusted prices
-        # Since Close_CHF is split-adjusted, we need split-adjusted quantities too
-        # Get the cumulative split factor from the price data
-        df_sym_full = _df_ib_degiro_raw[_df_ib_degiro_raw["Symbol"] == symbol].sort_values("Date")
-        if "Stock Quantity" in df_sym_full.columns:
-            latest_qty = df_sym_full["Stock Quantity"].iloc[-1] if not df_sym_full.empty else 0
-            raw_qty_sum = df_all_trades["Quantity"].sum()
-            # Only use split factor if position is still held; for closed positions use 1
-            if latest_qty != 0 and raw_qty_sum != 0:
-                split_factor = latest_qty / raw_qty_sum
-            else:
-                split_factor = 1
-        else:
-            split_factor = 1
 
         trade_values = []
         for _, trade in df_all_trades.iterrows():
@@ -1888,8 +1985,7 @@ def update_stock_price(symbol, children):
                 closest = df_price.iloc[(df_price["Date"] - trade["Date"]).abs().argsort()[:1]]
                 price_at_trade = closest["Close_CHF"].values[0] if not closest.empty else None
             if price_at_trade is not None:
-                adjusted_qty = abs(trade["Quantity"]) * abs(split_factor)
-                trade_values.append(price_at_trade * adjusted_qty)
+                trade_values.append(price_at_trade * abs(trade["Quantity"]))
             else:
                 trade_values.append(None)
         df_all_trades["Value_CHF"] = trade_values
@@ -1915,11 +2011,11 @@ def update_stock_price(symbol, children):
                 hovertemplate="%{x}<br>Sell: %{y:,.0f} CHF<extra></extra>",
             ))
 
-    # Avg cost line from stock trades
-    stock_trades = _df_trades[(_df_trades["Symbol"] == symbol) & (_df_trades.get("Asset Category", pd.Series(dtype=str)) == "Stocks")] if "Asset Category" in _df_trades.columns else _df_trades[_df_trades["Symbol"] == symbol]
-    if not stock_trades.empty and not df_price.empty:
+    # Avg cost line from stock trades (split-adjusted quantities)
+    sym_trades = _df_trades[_df_trades["Symbol"] == symbol]
+    if not sym_trades.empty and not df_price.empty:
         total_cost, total_qty = 0, 0
-        for _, t in stock_trades.sort_values("Date").iterrows():
+        for _, t in sym_trades.sort_values("Date").iterrows():
             if t["Quantity"] <= 0:
                 continue
             before = df_price[df_price["Date"] <= t["Date"]]

@@ -18,7 +18,11 @@ from datetime import timedelta
 
 #%% Reading all the csv files from Interactive brokers
 cwd = os.getcwd()
-#cwd = os.path.dirname(cwd)
+
+# Ensure project folders and template files exist (also done by main_pandas_exceptions)
+from main_pandas_exceptions import ensure_project_structure
+ensure_project_structure(cwd)
+
 manual_date_correction = ['2024-10-07','2025-04-21']
 
 def read_csv_with_identifier(filepath, identifier):
@@ -272,12 +276,19 @@ def get_daily_OpenClose(symbols, start_date, exception_lst, df_symbol_currency):
                     except Exception as e:
                         print(f"Error fetching option data for {symbol}: {e}")
 
-    combined_df = pd.concat(data_frames)
-    data_options = pd.concat(data_options)
-    combined_df.reset_index(inplace=True)
-    data_options.reset_index(inplace=True, drop=True)
+    if not data_frames:
+        combined_df = pd.DataFrame(columns=["Date","Dividends_CHF","Symbol","Close_CHF","Stock Splits","Close_CHF_constant"])
+    else:
+        combined_df = pd.concat(data_frames)
+        combined_df.reset_index(inplace=True)
 
-    df_all = pd.concat([combined_df, data_options], ignore_index=True)
+    if data_options:
+        data_options_df = pd.concat(data_options)
+        data_options_df.reset_index(inplace=True, drop=True)
+    else:
+        data_options_df = pd.DataFrame(columns=["Date","Dividends_CHF","Symbol","Close_CHF","Stock Splits","Close_CHF_constant"])
+
+    df_all = pd.concat([combined_df, data_options_df], ignore_index=True)
     df_all = df_all[["Date","Dividends_CHF","Symbol","Close_CHF", "Stock Splits", 'Close_CHF_constant']].copy()
     df_all['Date'] = pd.to_datetime(df_all['Date'], format='%Y-%m-%d')
     df_all = df_all.dropna(subset=["Date"]).copy()
@@ -338,6 +349,8 @@ def final_df(stock_data, df_all):
     df_stock_value["total_chf"] = df_stock_value["Stock Quantity"] * df_stock_value["Close_CHF"]
     df_stock_value["total_chf_constant"] = df_stock_value["Stock Quantity"] * df_stock_value["Close_CHF_constant"]
 
+    df_stock_value_full = df_stock_value.copy()
+
     df_stock_value['Date'] = pd.to_datetime(df_stock_value['Date'])
     filter_date = datetime.date(2024, 9, 20)
     pd.set_option('display.max_columns', None)
@@ -345,68 +358,36 @@ def final_df(stock_data, df_all):
 
     df_stock_value = df_stock_value[["Date", "Symbol", "Stock Quantity","Close_CHF" ,"Dividends_tot","total_chf",'total_chf_constant']].copy()
 
+    # Save split-adjusted trades for use in dashboard buy/sell overlay
+    df_trades_adjusted = df_stock_value_full[df_stock_value_full["Quantity_cum"] != 0][["Date", "Symbol", "Quantity_cum"]].copy()
+    df_trades_adjusted = df_trades_adjusted.rename(columns={"Quantity_cum": "Quantity"})
+    df_trades_adjusted.to_csv(f'{cwd}\\datasets\\trades_split_adjusted.csv', index=False)
+
 
     return df_stock_value
 
+def _load_isin_mapping():
+    """Load ISIN-to-ticker mapping from CSV. Returns dict."""
+    csv_path = os.path.join(cwd, "InputFiles", "Degiro", "isin_to_ticker.csv")
+    if not os.path.exists(csv_path):
+        # Degiro folder or mapping file doesn't exist — this is fine for IB-only users
+        return {}
+    try:
+        df = pd.read_csv(csv_path, dtype=str)
+        if df.empty or "ISIN" not in df.columns or "Symbol" not in df.columns:
+            print(f"Warning: {csv_path} is empty or missing ISIN/Symbol columns — add your mappings there.")
+            return {}
+        mapping = dict(zip(df["ISIN"], df["Symbol"]))
+        print(f"Loaded {len(mapping)} ISIN-to-ticker mappings from {csv_path}")
+        return mapping
+    except Exception as e:
+        print(f"Warning: Could not parse {csv_path}: {e}")
+        return {}
+
+_isin_mapping = _load_isin_mapping()
+
 def get_ticker_from_isin(isin):
-    isin_to_ticker = {
-        "US0378331005": "AAPL",  
-        "US0231351067": "AMZN", 
-        "US64110L1061": "NFLX",
-        "US67066G1040" : "NVDA",
-        "US86646P1030" : "SUMO",
-        "US88160R1014" : "TSLA",
-        "US44916T1079" : "HYRE",
-        "US73739W1045": "POSH",
-        "US02079K3059" : "GOOGL",
-        "IE00B3RBWM25": "VWRL.AS",
-        "US98980F1049" : "ZI",
-        "US90184L1026" : "TWTR", 
-        "US0567521085" : "BIDU",
-        "US98983V1061" : "ZUO",
-        "US82452J1097" : "FOUR",
-        "US22788C1053" : "CRWD",
-        "US00165C1045" : "AMC",
-        "CH0590186661" : "SPISI",
-        "IE00BGDPWW94" : "36B3",
-        "IE00B4K48X80" : "IMAE", 
-        "IE00B60SWY32" : "SCOE",
-        "IE00BFNM3H51" : "SLMI",
-        "IE00BYVTMS52" : "EQEU",
-        "US5840211099" : "MDLA",
-        "US01609W1027" : "BABA",
-        "US30303M1027" : "META",
-        "NO0010989247" : "NAST",
-        "NO0010887516" : "TECO.OL",
-        "US7710491033" : "RBLX",
-        "US92918V1098" : "VRM",
-        "US12468P1049" : "AI",
-        "FR0000120271" : "TTE",
-        "US79466L3024" : "CRM",
-        "US5949181045" : "MSFT",
-        "US0090661010" : "ABNB",
-        "US68389X1054" : "ORCL",
-        "US8334451098" : "SNOW",
-        "US0900401060" : "BILI",
-        "US00827B1061" : "AFRM",
-        "IL0011582033" : "FVRR",
-        "US52567D1072":"LMND",
-        "NO0010989247" : "NAS.OL",
-        "US12047B1052":"BMBL",
-        "US7501021056" : "RXT",
-        "DE000A0LR9G9" : "EXL.DE",
-        "US70614W1009":"PTON",
-        "LU1778762911" : "SPOT",
-        "US08862E1091" : "BYND",
-        "US76155X1000" : "RVMD",
-        "US72352L1061" : "PINS",
-        "IL0011684185" : "FROG",
-        "CA09228F1036" : "BB",
-        "9MD" : "9MD.F",
-        "VST_20260116C50" : "VST 16JAN26 50 C",
-     }
-    
-    return isin_to_ticker.get(isin)
+    return _isin_mapping.get(isin)
 
 def add_tickers_to_dataframe(df):
     ticker_cache = {}
@@ -425,10 +406,15 @@ def add_tickers_to_dataframe(df):
 
 def read_degiro():
     df_degiro = []
-    file_names_degiro = [i for i in os.listdir(f'{cwd}\\InputFiles\\Degiro') if i[-4:] == ".csv"]
+    degiro_dir = f'{cwd}\\InputFiles\\Degiro'
+    if not os.path.exists(degiro_dir):
+        return None
+    file_names_degiro = [i for i in os.listdir(degiro_dir) if i[-4:] == ".csv" and i != "isin_to_ticker.csv"]
+    if not file_names_degiro:
+        return None
 
     for file_name in file_names_degiro:
-        df = pd.read_csv(f'{cwd}\\InputFiles\\Degiro\\{file_name}')
+        df = pd.read_csv(f'{degiro_dir}\\{file_name}')
         df_degiro.append(df)
     df_degiro = pd.concat(df_degiro)
 
@@ -459,7 +445,10 @@ def read_IB(file_names):
     df_all = []
     for file_name in file_names:
         df = read_csv_with_identifier(f'{cwd}\\InputFiles\\IB\\{file_name}', "Trades")
-        df_all.append(df)
+        if not df.empty:
+            df_all.append(df)
+    if not df_all:
+        return pd.DataFrame(columns=["Date", "Symbol", "Quantity", "Asset Category", "Currency"])
     df_all = pd.concat(df_all)
 
     df_all['Date/Time'] = pd.to_datetime(df_all['Date/Time'], format='%Y-%m-%d, %H:%M:%S')
@@ -482,25 +471,34 @@ def read_deposit(cwd):
     file_names = [i for i in os.listdir(f'{cwd}\\InputFiles\\IB') if i[-4:] == ".csv"]
     for file_name in file_names:
         df = read_csv_with_identifier(f'{cwd}\\InputFiles\\IB\\{file_name}', "Deposits & Withdrawals")
-        df_all.append(df)
-    df_all = pd.concat(df_all)
-    df_all = df_all[df_all["Currency"] != "Total"].copy()
-    df_all = df_all[["Settle Date", "Amount"]].copy()
-    df_all.rename(columns = {"Settle Date" : "Date"}, inplace = True)
-    df_all['Date'] = pd.to_datetime(df_all['Date'], format='%Y-%m-%d')
-    """"""
-    df_degiro = []
-    file_names_degiro = [i for i in os.listdir(f'{cwd}\\InputFiles\\Degiro_deposit') if i[-4:] == ".csv"]
-    for file_name in file_names_degiro:
-        df = pd.read_csv(f'{cwd}\\InputFiles\\Degiro_deposit\\{file_name}')
-        df_degiro.append(df)
-    df_degiro = pd.concat(df_degiro)
-    df_degiro = df_degiro[(df_degiro["Beschreibung"] == "Einzahlung") | ((df_degiro["Beschreibung"] == "Auszahlung"))].copy()
-    df_degiro = df_degiro[["Datum", "Saldo"]].copy()
-    df_degiro.rename(columns = {"Datum" : "Date","Saldo":"Amount"}, inplace = True)
-    df_degiro['Date'] = pd.to_datetime(df_degiro['Date'], format='%d/%m/%Y')
+        if not df.empty:
+            df_all.append(df)
+    if df_all:
+        df_all = pd.concat(df_all)
+        df_all = df_all[df_all["Currency"] != "Total"].copy()
+        df_all = df_all[["Settle Date", "Amount"]].copy()
+        df_all.rename(columns = {"Settle Date" : "Date"}, inplace = True)
+        df_all['Date'] = pd.to_datetime(df_all['Date'], format='%Y-%m-%d')
+    else:
+        df_all = pd.DataFrame(columns=["Date", "Amount"])
 
-    df_all = pd.concat([df_all, df_degiro], ignore_index=True)
+    # Read Degiro deposits (optional — skip if folder is empty or missing)
+    degiro_deposit_dir = f'{cwd}\\InputFiles\\Degiro_deposit'
+    df_degiro_parts = []
+    if os.path.exists(degiro_deposit_dir):
+        file_names_degiro = [i for i in os.listdir(degiro_deposit_dir) if i[-4:] == ".csv"]
+        for file_name in file_names_degiro:
+            df = pd.read_csv(f'{degiro_deposit_dir}\\{file_name}')
+            df_degiro_parts.append(df)
+    if df_degiro_parts:
+        df_degiro = pd.concat(df_degiro_parts)
+        df_degiro = df_degiro[(df_degiro["Beschreibung"] == "Einzahlung") | (df_degiro["Beschreibung"] == "Auszahlung")].copy()
+        df_degiro = df_degiro[["Datum", "Saldo"]].copy()
+        df_degiro.rename(columns = {"Datum" : "Date","Saldo":"Amount"}, inplace = True)
+        df_degiro['Date'] = pd.to_datetime(df_degiro['Date'], format='%d/%m/%Y')
+        df_all = pd.concat([df_all, df_degiro], ignore_index=True)
+    else:
+        print("ℹ️ No Degiro deposit files found — skipping Degiro deposits.")
     
     df_all["Amount"] = df_all["Amount"].fillna(0)
     df_all["Date"] = pd.to_datetime(df_all["Date"])
@@ -551,13 +549,22 @@ def snp500(df_daily):
     return df_snp
 
 def prepare_trading_inputs(cwd, plot_graph, manual_date_correction):
-    file_names_IB = [i for i in os.listdir(f'{cwd}\\InputFiles\\IB') if i[-4:] == ".csv"]
-    df_IB = read_IB(file_names_IB)
+    file_names_IB = [i for i in os.listdir(f'{cwd}\\InputFiles\\IB') if i[-4:] == ".csv" and i != "manual_stock_additions.csv"]
+
+    # Read IB trades (may be empty if no IB CSVs)
+    if file_names_IB:
+        df_IB = read_IB(file_names_IB)
+    else:
+        df_IB = None
+
+    # Read Degiro trades (returns None if no Degiro files)
     df_degiro = read_degiro()
-    
+
     dfs = [df for df in [df_IB, df_degiro] if df is not None and not df.empty]
-    if dfs:
-        df_all = pd.concat(dfs, ignore_index=True)
+    if not dfs:
+        print("⚠️ No trading data found in InputFiles/IB or InputFiles/Degiro — nothing to process.")
+        return
+    df_all = pd.concat(dfs, ignore_index=True)
 
     df_all = df_all.groupby(['Date', 'Symbol',"Asset Category","Currency"], as_index=False)['Quantity'].sum()
     
@@ -610,7 +617,8 @@ def prepare_trading_inputs(cwd, plot_graph, manual_date_correction):
     df_final = df_final[~(df_final["Date"].isin(drop_date_closed))].copy()
     df_final.to_csv(f'{cwd}\\datasets\\IB_degiro.csv', index=False)
     
-    df_cash = []
+    # Extract cash balance from the most recent IB file (optional)
+    df_cash = pd.DataFrame()
     max_year = 2000
     for file_name in file_names_IB:
         try:
@@ -620,10 +628,15 @@ def prepare_trading_inputs(cwd, plot_graph, manual_date_correction):
         if year > max_year:
             max_year = year
             df_cash = read_csv_with_identifier(f'{cwd}\\InputFiles\\IB\\{file_name}', "Cash Report")
-    df_cash = df_cash[["Currency Summary","Currency","Total"]].copy()
-    df_cash = df_cash[df_cash["Currency Summary"]=="Ending Settled Cash"].copy()
-    df_cash = df_cash[df_cash["Currency"] == "Base Currency Summary"].copy()
-    df_cash["Currency"] = "CHF"
+    if not df_cash.empty and "Currency Summary" in df_cash.columns:
+        df_cash = df_cash[["Currency Summary","Currency","Total"]].copy()
+        df_cash = df_cash[df_cash["Currency Summary"]=="Ending Settled Cash"].copy()
+        df_cash = df_cash[df_cash["Currency"] == "Base Currency Summary"].copy()
+        df_cash["Currency"] = "CHF"
+    else:
+        # No cash report available (e.g. Degiro-only user)
+        df_cash = pd.DataFrame({"Currency Summary": ["Ending Settled Cash"], "Currency": ["CHF"], "Total": [0]})
+        print("ℹ️ No IB Cash Report found — setting cash balance to 0.")
     df_cash.to_csv(f'{cwd}\\datasets\\IB_degiro_cash.csv', index=False)
     
     df_daily = read_deposit(cwd)

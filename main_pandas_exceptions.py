@@ -11,6 +11,14 @@ import unicodedata
 
 cwd = os.getcwd()
 
+# Collect status messages during data pipeline for display in dashboard
+_pipeline_messages = []
+
+def _log(msg, level="info"):
+    """Print to console and collect for dashboard display."""
+    print(msg)
+    _pipeline_messages.append({"level": level, "msg": msg})
+
 def ensure_project_structure(cwd):
     """Create missing directories and template CSV files for first-time setup."""
     dirs = [
@@ -51,8 +59,10 @@ def ensure_project_structure(cwd):
             "Task,year,month,day,Amount,Description,category,fix_variable\n",
         "InputFiles/IB/manual_stock_additions.csv":
             "Date,Symbol,Quantity,Asset Category,Currency\n",
+        "InputFiles/Degiro/isin_to_ticker.csv":
+            "ISIN,Symbol\n",
         "InputFiles/Initialisation/personal_config.csv":
-            "key,value\nphone_number,YOUR_PHONE_NUMBER\n",
+            "key,value\nphone_number,YOUR_PHONE_NUMBER\ndrop_row_start_date,2022-07-11\n",
     }
     for rel_path, content in templates.items():
         p = os.path.join(cwd, rel_path)
@@ -463,7 +473,6 @@ def categorise(cwd, df_all):
     df_all['category'] = df_all['category'].astype('object')
     df_all.loc[(df_all["Original currency"].notna()) & (df_all["category"].isna()) & (df_all["Original currency"] != "CHF"), 'category'] = "holidays"
     df_all.loc[df_all["category"].isna(), 'category'] = "others"
-    df_all.loc[(df_all["month"] == 10) & (df_all["year"] == 2021) & (df_all["Amount"] >= 16000), 'category'] = "salary" #Money from Credit Suisse
     
     for index, row in df_all.iterrows():
         #Salary
@@ -580,8 +589,10 @@ def categorise(cwd, df_all):
                 df_all.loc[index, "category"] = "entertainment"
                 skip = True
         #Drop rows (swiss card for double counting etc)
+        drop_row_start = _personal_config.get("drop_row_start_date", "2022-07-11")
+        drop_row_dt = datetime.strptime(drop_row_start, "%Y-%m-%d")
         for flag in flag_drop_row:
-            if (flag.lower() in row["Description"].lower()) & (row["Date"] >= datetime(2022,7,11)) & (skip == False): #No historiy of swisscard before
+            if (flag.lower() in row["Description"].lower()) & (row["Date"] >= drop_row_dt) & (skip == False):
                 df_all = df_all.drop(labels=index, axis=0)
                 skip = True
 
@@ -760,76 +771,6 @@ def process_postprocess(df_postprocess, new_header):
     df_processed = pd.DataFrame(data, columns = new_header)
     return df_processed
 
-def read_postfiannce(cwd, df_prev):
-    file_inputs = fr'{cwd}\InputFiles\Postfinance'
-    file_names = [i for i in os.listdir(file_inputs) if i[-4:] == ".csv"]
-    df_all = []
-    if file_names:
-        for file_name in file_names:
-            df_valid, df_postprocess = process_data(f'{file_inputs}\\{file_name}')
-            df_valid, new_header = process_valid(df_valid)
-            df_postprocess = process_postprocess(df_postprocess, new_header)
-
-            df = pd.concat([df_postprocess, df_valid]).reset_index(drop=True)
-            df_all.append(df)
-        df_all = pd.concat(df_all)
-
-        df_all = df_all.rename(columns={"Texte de notification":"Description"})
-        df_all.replace('', 0, inplace=True)  # Replace empty strings
-        df_all.fillna(0, inplace=True)        # Replace NaN values
-        df_all["Débit en CHF"] = df_all["Débit en CHF"].astype(float)
-        df_all["Crédit en CHF"] = df_all["Crédit en CHF"].astype(float)
-        df_all["Amount"] = df_all["Débit en CHF"] + df_all["Crédit en CHF"] 
-        df_all = df_all.drop(columns = ["Débit en CHF", "Crédit en CHF"])
-        df_all["Date"] = pd.to_datetime(df_all['Date'], format='%d.%m.%Y')
-        df_all['Date'] = df_all['Date'].dt.strftime('%Y-%m-%d')
-
-        df_all["category"] = "others"
-        df_all["sub-category"] = np.nan
-        df_all = df_all[["Date","category","Description","Amount"]].copy()
-        extracted = df_all['Description'].str.extract(r'CARTE N° XXXX\d{4} (.*?) ID PAIEMENT')[0]
-        df_all["Description"] = extracted.fillna(df_all['Description'])
-        extracted = df_all['Description'].str.extract(r'CARTE NO XXXX\d{4} (.*?)')[0]
-        df_all["Description"] = extracted.fillna(df_all['Description'])
-
-        extracted = df_all['Description'].str.extract(r'CRÉDIT CH\d{19} (.*?) REFERENCE DE L')[0]
-        df_all["Description"] = extracted.fillna(df_all['Description'])
-
-        extracted = df_all['Description'].str.extract(r'DÉBIT CH\d{19} (.*?) REFERENCE DE L')[0]
-        df_all["Description"] = extracted.fillna(df_all['Description'])
-
-        extracted = df_all['Description'].str.extract(r'DÉBIT CH\d{19} (.*?)')[0]
-        df_all["Description"] = extracted.fillna(df_all['Description'])
-
-        extracted = df_all['Description'].str.extract(r'CRÉDIT CH\d{19} (.*?)')[0]
-        df_all["Description"] = extracted.fillna(df_all['Description'])
-
-        extracted = df_all['Description'].str.extract(r'^(?:.*DESTINATAIRE PAIEMENT:.*)?DESTINATAIRE PAIEMENT:\s*(.*?)\s*ID DE TRANSACTION:')[0]
-        df_all["Description"] = extracted.fillna(df_all['Description'])
-
-        extracted = df_all['Description'].str.extract(r'DESTINATAIRE PAIEMENT:\s*(.*?)\s*ID DE TRANSACTION:')[0]
-        df_all["Description"] = extracted.fillna(df_all['Description'])
-
-        for index, row in df_all.iterrows():
-            if "RÉCEPTION D'ARGENT TWINT" in row["Description"]:
-                df_all.loc[index, "Description"] = "Twint" + row["Description"].split(PHONE_NUMBER)[1]
-            elif f"{PHONE_NUMBER} POUR NUMERO MOBILE" in row["Description"]:
-                df_all.loc[index, "Description"] = "Twint" + row["Description"].split(f"{PHONE_NUMBER} POUR NUMERO MOBILE")[1]
-            elif "ACHAT/PRESTATION TWINT" in row["Description"]:
-                df_all.loc[index, "Description"] = "Achat" + row["Description"].split(PHONE_NUMBER)[1]
-
-
-        if df_prev is not None:
-            df_all = pd.concat([df_prev, df_all])
-    else:
-        print("No files from post finance found")        
-        if df_prev is not None:
-            return df_prev
-        else:
-            return None
-
-    return df_all
-
 def read_zkb(cwd, df_prev):
     cwd = fr'{cwd}\InputFiles\ZKB'
 
@@ -970,11 +911,28 @@ def apply_manual_corrections(df_all, cwd):
 
 
 def main(cwd):
+    _pipeline_messages.clear()
     df_all = read_neon(cwd)
+    if df_all is not None:
+        _log(f"✅ Neon: {len(df_all)} transactions loaded")
     df_all = read_zkb(cwd, df_all)
     df_all = swisscard(cwd, df_all)
     df_all = read_postfinance_csv(cwd, df_all)
     df_all = read_postfinance_xml(cwd, df_all)
+
+    if df_all is None or df_all.empty:
+        _log("⚠️ No bank data found in any InputFiles/ folder", "warning")
+        return
+
+    _log(f"✅ Total raw transactions: {len(df_all)}")
+
+    # Deduplicate: drop exact duplicate rows from overlapping CSV imports
+    before = len(df_all)
+    df_all = df_all.drop_duplicates(subset=["Date", "Amount", "Description"], keep="first")
+    dupes = before - len(df_all)
+    if dupes > 0:
+        _log(f"🔄 Deduplication: removed {dupes} duplicate rows")
+
     df_all = initialisation_manual(df_all)
     df_all = initialisation_taxes(df_all)
     df_all["Description"] = df_all["Description"].astype(str)
@@ -995,6 +953,9 @@ def main(cwd):
     df_all_save.to_csv(r"{cwd}\datasets\spent_all.csv".format(cwd=cwd),index=False)
     df_group.to_csv(r"{cwd}\datasets\spent_category.csv".format(cwd=cwd),index=False)
     pd.DataFrame(df_group["category"].unique(),columns=["category"]).to_csv(r"{cwd}\datasets\category.csv".format(cwd=cwd),index=False)
+
+    n_cat = df_group["category"].nunique()
+    _log(f"✅ Pipeline complete: {len(df_all_save)} transactions, {n_cat} categories")
 
 if __name__ == "__main__":
     main(cwd)
