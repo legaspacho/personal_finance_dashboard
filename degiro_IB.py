@@ -20,8 +20,13 @@ from datetime import timedelta
 cwd = os.getcwd()
 
 # Ensure project folders and template files exist (also done by main_pandas_exceptions)
-from main_pandas_exceptions import ensure_project_structure
+from main_pandas_exceptions import ensure_project_structure, detect_persons
 ensure_project_structure(cwd)
+
+# _input_base points to the current person's input folder (reassigned per person)
+_input_base = os.path.join(cwd, "InputFiles", "Person_1")
+# _output_base points to the current person's dataset output folder
+_output_base = os.path.join(cwd, "datasets")
 
 manual_date_correction = ['2024-10-07','2025-04-21']
 
@@ -361,14 +366,14 @@ def final_df(stock_data, df_all):
     # Save split-adjusted trades for use in dashboard buy/sell overlay
     df_trades_adjusted = df_stock_value_full[df_stock_value_full["Quantity_cum"] != 0][["Date", "Symbol", "Quantity_cum"]].copy()
     df_trades_adjusted = df_trades_adjusted.rename(columns={"Quantity_cum": "Quantity"})
-    df_trades_adjusted.to_csv(f'{cwd}\\datasets\\trades_split_adjusted.csv', index=False)
+    df_trades_adjusted.to_csv(os.path.join(_output_base, 'trades_split_adjusted.csv'), index=False)
 
 
     return df_stock_value
 
 def _load_isin_mapping():
     """Load ISIN-to-ticker mapping from CSV. Returns dict."""
-    csv_path = os.path.join(cwd, "InputFiles", "Degiro", "isin_to_ticker.csv")
+    csv_path = os.path.join(_input_base, "Degiro", "isin_to_ticker.csv")
     if not os.path.exists(csv_path):
         # Degiro folder or mapping file doesn't exist — this is fine for IB-only users
         return {}
@@ -406,7 +411,7 @@ def add_tickers_to_dataframe(df):
 
 def read_degiro():
     df_degiro = []
-    degiro_dir = f'{cwd}\\InputFiles\\Degiro'
+    degiro_dir = os.path.join(_input_base, 'Degiro')
     if not os.path.exists(degiro_dir):
         return None
     file_names_degiro = [i for i in os.listdir(degiro_dir) if i[-4:] == ".csv" and i != "isin_to_ticker.csv"]
@@ -444,7 +449,7 @@ def read_degiro():
 def read_IB(file_names):
     df_all = []
     for file_name in file_names:
-        df = read_csv_with_identifier(f'{cwd}\\InputFiles\\IB\\{file_name}', "Trades")
+        df = read_csv_with_identifier(os.path.join(_input_base, 'IB', file_name), "Trades")
         if not df.empty:
             df_all.append(df)
     if not df_all:
@@ -457,7 +462,7 @@ def read_IB(file_names):
     df_all['Quantity'] = pd.to_numeric(df_all['Quantity'], errors='coerce')
 
     # Load manual stock additions from CSV (not tracked in git)
-    manual_stocks_path = f'{cwd}\\InputFiles\\IB\\manual_stock_additions.csv'
+    manual_stocks_path = os.path.join(_input_base, 'IB', 'manual_stock_additions.csv')
     if os.path.exists(manual_stocks_path):
         df_manual = pd.read_csv(manual_stocks_path)
         df_all = pd.concat([df_all, df_manual], axis=0, ignore_index=True)
@@ -466,11 +471,12 @@ def read_IB(file_names):
     return df_all
 
 
-def read_deposit(cwd):
+def read_deposit():
     df_all = []
-    file_names = [i for i in os.listdir(f'{cwd}\\InputFiles\\IB') if i[-4:] == ".csv"]
+    ib_dir = os.path.join(_input_base, 'IB')
+    file_names = [i for i in os.listdir(ib_dir) if i[-4:] == ".csv"]
     for file_name in file_names:
-        df = read_csv_with_identifier(f'{cwd}\\InputFiles\\IB\\{file_name}', "Deposits & Withdrawals")
+        df = read_csv_with_identifier(os.path.join(ib_dir, file_name), "Deposits & Withdrawals")
         if not df.empty:
             df_all.append(df)
     if df_all:
@@ -483,7 +489,7 @@ def read_deposit(cwd):
         df_all = pd.DataFrame(columns=["Date", "Amount"])
 
     # Read Degiro deposits (optional — skip if folder is empty or missing)
-    degiro_deposit_dir = f'{cwd}\\InputFiles\\Degiro_deposit'
+    degiro_deposit_dir = os.path.join(_input_base, 'Degiro_deposit')
     df_degiro_parts = []
     if os.path.exists(degiro_deposit_dir):
         file_names_degiro = [i for i in os.listdir(degiro_deposit_dir) if i[-4:] == ".csv"]
@@ -548,8 +554,9 @@ def snp500(df_daily):
     df_snp = df_snp[["Date", "stock_chf_tot","stock_usd_tot"]].copy()
     return df_snp
 
-def prepare_trading_inputs(cwd, plot_graph, manual_date_correction):
-    file_names_IB = [i for i in os.listdir(f'{cwd}\\InputFiles\\IB') if i[-4:] == ".csv" and i != "manual_stock_additions.csv"]
+def prepare_trading_inputs(plot_graph, manual_date_correction):
+    ib_dir = os.path.join(_input_base, 'IB')
+    file_names_IB = [i for i in os.listdir(ib_dir) if i[-4:] == ".csv" and i != "manual_stock_additions.csv"]
 
     # Read IB trades (may be empty if no IB CSVs)
     if file_names_IB:
@@ -615,7 +622,7 @@ def prepare_trading_inputs(cwd, plot_graph, manual_date_correction):
     drop_date_closed = pd.to_datetime(drop_date_closed)
 
     df_final = df_final[~(df_final["Date"].isin(drop_date_closed))].copy()
-    df_final.to_csv(f'{cwd}\\datasets\\IB_degiro.csv', index=False)
+    df_final.to_csv(os.path.join(_output_base, 'IB_degiro.csv'), index=False)
     
     # Extract cash balance from the most recent IB file (optional)
     df_cash = pd.DataFrame()
@@ -627,7 +634,7 @@ def prepare_trading_inputs(cwd, plot_graph, manual_date_correction):
             continue
         if year > max_year:
             max_year = year
-            df_cash = read_csv_with_identifier(f'{cwd}\\InputFiles\\IB\\{file_name}', "Cash Report")
+            df_cash = read_csv_with_identifier(os.path.join(_input_base, 'IB', file_name), "Cash Report")
     if not df_cash.empty and "Currency Summary" in df_cash.columns:
         df_cash = df_cash[["Currency Summary","Currency","Total"]].copy()
         df_cash = df_cash[df_cash["Currency Summary"]=="Ending Settled Cash"].copy()
@@ -637,11 +644,11 @@ def prepare_trading_inputs(cwd, plot_graph, manual_date_correction):
         # No cash report available (e.g. Degiro-only user)
         df_cash = pd.DataFrame({"Currency Summary": ["Ending Settled Cash"], "Currency": ["CHF"], "Total": [0]})
         print("ℹ️ No IB Cash Report found — setting cash balance to 0.")
-    df_cash.to_csv(f'{cwd}\\datasets\\IB_degiro_cash.csv', index=False)
+    df_cash.to_csv(os.path.join(_output_base, 'IB_degiro_cash.csv'), index=False)
     
-    df_daily = read_deposit(cwd)
+    df_daily = read_deposit()
     df_snp = snp500(df_daily)
-    df_snp.to_csv(f'{cwd}\\datasets\\snp500.csv',index=False)
+    df_snp.to_csv(os.path.join(_output_base, 'snp500.csv'), index=False)
 
     if plot_graph == True:
         df_final_sum = df_final.groupby(["Date"], as_index=False)[['Dividends_tot',"total_chf"]].sum()  # ,'category_name'        
@@ -661,8 +668,48 @@ def prepare_trading_inputs(cwd, plot_graph, manual_date_correction):
         plt.tight_layout()
         plt.show()
     
+def _run_person(person_name, base_cwd, manual_date_correction):
+    """Process a single person's trading data. Sets globals and runs pipeline."""
+    global _input_base, _output_base, _isin_mapping
+    _input_base = os.path.join(base_cwd, "InputFiles", person_name)
+    _output_base = os.path.join(base_cwd, "datasets", person_name)
+    os.makedirs(_output_base, exist_ok=True)
+    _isin_mapping = _load_isin_mapping()
+    ib_dir = os.path.join(_input_base, 'IB')
+    degiro_dir = os.path.join(_input_base, 'Degiro')
+    has_ib = os.path.exists(ib_dir) and any(f.endswith('.csv') and f != 'manual_stock_additions.csv' for f in os.listdir(ib_dir))
+    has_degiro = os.path.exists(degiro_dir) and any(f.endswith('.csv') and f != 'isin_to_ticker.csv' for f in os.listdir(degiro_dir))
+    if not has_ib and not has_degiro:
+        print(f"No trading data for {person_name} - skipping.")
+        return
+    print(f"\n{'='*40}")
+    print(f"Processing investments for {person_name}...")
+    print(f"{'='*40}")
+    prepare_trading_inputs(False, manual_date_correction)
+
+
 if __name__ == "__main__":
+    from concurrent.futures import ProcessPoolExecutor
+    import multiprocessing
+    multiprocessing.freeze_support()
+
     start_time = time.time()
-    prepare_trading_inputs(cwd, False, manual_date_correction)
+    base_cwd = cwd
+    persons = detect_persons(base_cwd)
+    # Include COMMON if it exists
+    all_to_process = list(persons)
+    common_dir = os.path.join(base_cwd, "InputFiles", "COMMON")
+    if os.path.isdir(common_dir):
+        all_to_process.append("COMMON")
+
+    if len(all_to_process) == 1:
+        _run_person(all_to_process[0], base_cwd, manual_date_correction)
+    else:
+        # Run all (persons + COMMON) in parallel processes
+        with ProcessPoolExecutor(max_workers=len(all_to_process)) as executor:
+            futures = [executor.submit(_run_person, p, base_cwd, manual_date_correction) for p in all_to_process]
+            for f in futures:
+                f.result()  # wait and propagate exceptions
+
     end_time = time.time()
-    print("--- Finished run in %s minutes ---" % ((end_time - start_time)/60))
+    print(f"\n--- Finished run in {(end_time - start_time)/60:.1f} minutes ---")

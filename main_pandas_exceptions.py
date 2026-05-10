@@ -8,6 +8,7 @@ import os
 from rapidfuzz import process, fuzz
 import re
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 cwd = os.getcwd()
 
@@ -19,16 +20,25 @@ def _log(msg, level="info"):
     print(msg)
     _pipeline_messages.append({"level": level, "msg": msg})
 
+# Default person directory — first detected person folder
+DEFAULT_PERSON = "Person_1"
+
+def _get_person_dir(cwd, person=None):
+    """Return the base path for a person's InputFiles."""
+    person = person or DEFAULT_PERSON
+    return os.path.join(cwd, "InputFiles", person)
+
 def ensure_project_structure(cwd):
     """Create missing directories and template CSV files for first-time setup."""
-    dirs = [
-        "InputFiles/neon", "InputFiles/swisscard", "InputFiles/Degiro",
-        "InputFiles/Degiro_deposit", "InputFiles/IB", "InputFiles/Postfinance",
-        "InputFiles/ZKB", "InputFiles/Flags", "InputFiles/Initialisation",
-        "InputFiles/Exception_csv", "InputFiles/example_data", "datasets",
+    person_dir = _get_person_dir(cwd)
+    sub_dirs = [
+        "neon", "swisscard", "Degiro", "Degiro_deposit", "IB",
+        "Postfinance", "ZKB", "Flags", "Initialisation", "Exception_csv",
     ]
-    for d in dirs:
-        os.makedirs(os.path.join(cwd, d), exist_ok=True)
+    for d in sub_dirs:
+        os.makedirs(os.path.join(person_dir, d), exist_ok=True)
+    os.makedirs(os.path.join(cwd, "InputFiles", "example_data"), exist_ok=True)
+    os.makedirs(os.path.join(cwd, "datasets"), exist_ok=True)
 
     flag_files = [
         "flag_clothes", "flag_drop_row", "flag_entertainment", "flag_food",
@@ -38,34 +48,34 @@ def ensure_project_structure(cwd):
         "flag_transportation", "flag_twint",
     ]
     for f in flag_files:
-        p = os.path.join(cwd, "InputFiles", "Flags", f"{f}.csv")
+        p = os.path.join(person_dir, "Flags", f"{f}.csv")
         if not os.path.exists(p):
             open(p, 'w').close()
             print(f"Created empty flag file: {f}.csv")
 
     templates = {
-        "InputFiles/Initialisation/bank_init.csv":
+        "Initialisation/bank_init.csv":
             "Date,Amount,Original amount,Original currency,Exchange rate,Description,Subject,Category,Tags,Wise,Spaces,category\n"
             "01/10/2021,,,,,Start Date Dashboard,,,,,,\n"
             "30/09/2021,5000,,,,salary,,salary,,no,no,salary\n",
-        "InputFiles/Initialisation/pillar2a.csv":
+        "Initialisation/pillar2a.csv":
             "Date,Amount,Original amount,Original currency,Exchange rate,Description,Subject,Category,Tags,Wise,Spaces,category\n"
             "01/01/2022,200,,,,pillar2a,,taxes,,,,pillar2a\n",
-        "InputFiles/Initialisation/taxes_init.csv":
+        "Initialisation/taxes_init.csv":
             "Date,Amount,Original amount,Original currency,Exchange rate,Description,Subject,Category,Tags,Wise,Spaces,category\n",
-        "InputFiles/Exception_csv/categorization_exceptions.csv":
+        "Exception_csv/categorization_exceptions.csv":
             "description_substring,amount_min,amount_max,year_condition,year_min,year_max,month_condition,month_min,month_max,date_min,date_max,new_description,new_category,new_month,new_year,subject,category, Memo\n",
-        "InputFiles/Exception_csv/manual_correction.csv":
+        "Exception_csv/manual_correction.csv":
             "Task,year,month,day,Amount,Description,category,fix_variable\n",
-        "InputFiles/IB/manual_stock_additions.csv":
+        "IB/manual_stock_additions.csv":
             "Date,Symbol,Quantity,Asset Category,Currency\n",
-        "InputFiles/Degiro/isin_to_ticker.csv":
+        "Degiro/isin_to_ticker.csv":
             "ISIN,Symbol\n",
-        "InputFiles/Initialisation/personal_config.csv":
+        "Initialisation/personal_config.csv":
             "key,value\nphone_number,YOUR_PHONE_NUMBER\ndrop_row_start_date,2022-07-11\n",
     }
     for rel_path, content in templates.items():
-        p = os.path.join(cwd, rel_path)
+        p = os.path.join(person_dir, rel_path)
         if not os.path.exists(p):
             with open(p, 'w') as f:
                 f.write(content)
@@ -73,12 +83,17 @@ def ensure_project_structure(cwd):
 
 ensure_project_structure(cwd)
 
-# Load personal config (phone number etc.)
-_personal_config = {}
-_config_path = os.path.join(cwd, "InputFiles", "Initialisation", "personal_config.csv")
-if os.path.exists(_config_path):
-    _cfg = pd.read_csv(_config_path)
-    _personal_config = dict(zip(_cfg["key"], _cfg["value"].astype(str)))
+def _load_personal_config(person_dir):
+    """Load personal config from a person's Initialisation folder."""
+    config_path = os.path.join(person_dir, "Initialisation", "personal_config.csv")
+    config = {}
+    if os.path.exists(config_path):
+        _cfg = pd.read_csv(config_path)
+        config = dict(zip(_cfg["key"], _cfg["value"].astype(str)))
+    return config
+
+# Load default person config at module level
+_personal_config = _load_personal_config(_get_person_dir(cwd))
 PHONE_NUMBER = _personal_config.get("phone_number", "PHONE_NUMBER")
 
 def normalize(s: str) -> str:
@@ -93,8 +108,8 @@ def normalize(s: str) -> str:
     s = re.sub(r'\s+', ' ', s)
     return s
 
-def initialisation_manual(df_all):
-    file_path = f'{os.getcwd()}\\InputFiles\\Initialisation\\bank_init.csv'
+def initialisation_manual(df_all, person_dir):
+    file_path = os.path.join(person_dir, 'Initialisation', 'bank_init.csv')
 
     if os.path.exists(file_path):
         df_init = pd.read_csv(f'{file_path}')
@@ -113,8 +128,8 @@ def initialisation_manual(df_all):
 
     return df_all
 
-def initialisation_taxes(df_all):
-    file_path = f'{os.getcwd()}\\InputFiles\\Initialisation\\taxes_init.csv'
+def initialisation_taxes(df_all, person_dir):
+    file_path = os.path.join(person_dir, 'Initialisation', 'taxes_init.csv')
 
     if os.path.exists(file_path):
         df_init = pd.read_csv(f'{file_path}')
@@ -136,8 +151,8 @@ def initialisation_taxes(df_all):
         print(f'No files to initialise taxes')
     return df_all
 
-def pillar2a(df_all):
-    file_path = f'{os.getcwd()}\\InputFiles\\Initialisation\\pillar2a.csv'
+def pillar2a(df_all, person_dir):
+    file_path = os.path.join(person_dir, 'Initialisation', 'pillar2a.csv')
 
     if os.path.exists(file_path):
         df_2a = pd.read_csv(f'{file_path}')
@@ -175,8 +190,8 @@ def pillar2a(df_all):
 
     return df_all
 
-def read_flags(cwd):
-    flag_dir  = fr"{cwd}\InputFiles\Flags"
+def read_flags(person_dir):
+    flag_dir = os.path.join(person_dir, 'Flags')
     if not os.path.exists(flag_dir):
         print(f"⚠️ Folder {flag_dir} not found — no flags loaded.")
 
@@ -196,8 +211,8 @@ def read_flags(cwd):
     
 
 
-def apply_exceptions(cwd, df_all):
-    exceptions_path = f"{cwd}\\InputFiles\\Exception_csv\\categorization_exceptions.csv"
+def apply_exceptions(person_dir, df_all):
+    exceptions_path = os.path.join(person_dir, 'Exception_csv', 'categorization_exceptions.csv')
     
     if os.path.exists(exceptions_path):
         exceptions_df = pd.read_csv(exceptions_path, dtype=str)
@@ -390,9 +405,9 @@ def clean_postfinance(df_all, format):
     return df_all
 
 
-def read_postfinance_xml(cwd, df_prev):
+def read_postfinance_xml(person_dir, df_prev):
     all_data = []
-    file_inputs = fr'{cwd}\InputFiles\Postfinance'
+    file_inputs = os.path.join(person_dir, 'Postfinance')
     file_names = [i for i in os.listdir(file_inputs) if i[-4:] == ".xml"]
 
     if file_names:
@@ -426,8 +441,8 @@ def read_postfinance_xml(cwd, df_prev):
     return df_all
 
 
-def read_postfinance_csv(cwd, df_prev):
-    file_inputs = fr'{cwd}\InputFiles\Postfinance'
+def read_postfinance_csv(person_dir, df_prev):
+    file_inputs = os.path.join(person_dir, 'Postfinance')
     file_names = [i for i in os.listdir(file_inputs) if i[-4:] == ".csv"]
     df_all = []
     if file_names:
@@ -468,8 +483,8 @@ def read_postfinance_csv(cwd, df_prev):
     return df_all
 
 
-def categorise(cwd, df_all):
-    read_flags(cwd)
+def categorise(person_dir, df_all):
+    read_flags(person_dir)
     df_all['category'] = df_all['category'].astype('object')
     df_all.loc[(df_all["Original currency"].notna()) & (df_all["category"].isna()) & (df_all["Original currency"] != "CHF"), 'category'] = "holidays"
     df_all.loc[df_all["category"].isna(), 'category'] = "others"
@@ -603,20 +618,20 @@ def categorise(cwd, df_all):
                 skip = True
 
     df_all["Date"] = pd.to_datetime(dict(year=df_all.year, month=df_all.month, day=df_all.Date.dt.day))
-    df_all = apply_exceptions(cwd, df_all)
+    df_all = apply_exceptions(person_dir, df_all)
     df_all["Date"] = pd.to_datetime(dict(year=df_all.year, month=df_all.month, day=df_all.Date.dt.day))
     #print(df_all[df_all["Description"].str.lower().str.contains("ilham")])
 
     return df_all
 
-def swisscard(cwd, df_prev):
-    cwd = fr'{cwd}\InputFiles\swisscard'
-    file_names = [i for i in os.listdir(f'{cwd}') if i[-4:] == ".csv"]
+def swisscard(person_dir, df_prev):
+    swisscard_dir = os.path.join(person_dir, 'swisscard')
+    file_names = [i for i in os.listdir(swisscard_dir) if i[-4:] == ".csv"]
 
     if file_names:
         df_all = []
         for file_name in file_names:
-            df = pd.read_csv(f'{cwd}\\{file_name}', on_bad_lines='skip', sep=',')
+            df = pd.read_csv(os.path.join(swisscard_dir, file_name), on_bad_lines='skip', sep=',')
             df_all.append(df)
 
         df_all = pd.concat(df_all)
@@ -642,14 +657,14 @@ def swisscard(cwd, df_prev):
             return None
     return df_all
 
-def read_neon(cwd):
-    cwd = fr'{cwd}\InputFiles\neon'
+def read_neon(person_dir):
+    neon_dir = os.path.join(person_dir, 'neon')
 
-    file_names = [i for i in os.listdir(f'{cwd}') if i[-4:] == ".csv"]
+    file_names = [i for i in os.listdir(neon_dir) if i[-4:] == ".csv"]
     if file_names:
         df_all = []
         for file_name in file_names:
-            file_name = f'{cwd}\\{file_name}'
+            file_name = os.path.join(neon_dir, file_name)
             df = pd.read_csv(file_name, on_bad_lines='skip', sep=';')
             df_all.append(df)
 
@@ -771,14 +786,14 @@ def process_postprocess(df_postprocess, new_header):
     df_processed = pd.DataFrame(data, columns = new_header)
     return df_processed
 
-def read_zkb(cwd, df_prev):
-    cwd = fr'{cwd}\InputFiles\ZKB'
+def read_zkb(person_dir, df_prev):
+    zkb_dir = os.path.join(person_dir, 'ZKB')
 
-    file_names = [i for i in os.listdir(f'{cwd}') if i[-4:] == ".csv"]
+    file_names = [i for i in os.listdir(zkb_dir) if i[-4:] == ".csv"]
     if file_names:
         df_all = []
         for file_name in file_names:
-            file_name = f'{cwd}\\{file_name}'
+            file_name = os.path.join(zkb_dir, file_name)
             df = pd.read_csv(file_name, on_bad_lines='skip', sep=';')
             df_all.append(df)
 
@@ -803,6 +818,42 @@ def read_zkb(cwd, df_prev):
         else:
             return None
     return df_all
+
+def normalize_descriptions_to_flags(df, person_dir):
+    """Replace descriptions with the matching flag keyword (canonical name).
+    E.g. 'five spice gmbh' -> 'Five Spice' if 'Five Spice' is in a flag file."""
+    flag_dir = os.path.join(person_dir, "Flags")
+    if not os.path.exists(flag_dir):
+        return df
+
+    # Collect all flag keywords (preserving original case as canonical name)
+    all_flags = []
+    for filename in os.listdir(flag_dir):
+        if filename.endswith(".csv") and filename not in ("flag_drop_row.csv", "flag_twint.csv"):
+            path = os.path.join(flag_dir, filename)
+            flags = pd.read_csv(path, header=None)[0].dropna().map(str.strip).tolist()
+            all_flags.extend(flags)
+
+    # Sort by length descending so longer/more specific flags match first
+    # Only use flags with 6+ chars to avoid short words matching unrelated descriptions
+    # Exclude generic category words that would swallow specific restaurant names
+    generic_words = {"restaurant", "ristorante", "pizzeria", "gastronomie", "filiale", "korean"}
+    all_flags = sorted(
+        [f for f in set(all_flags) if len(f) >= 6 and f.lower() not in generic_words],
+        key=len, reverse=True
+    )
+
+    # Build a mapping: for each description, find the first flag it contains
+    def find_canonical(desc):
+        desc_lower = desc.lower() if isinstance(desc, str) else ""
+        for flag in all_flags:
+            if flag.lower() in desc_lower:
+                return flag
+        return desc
+
+    df['Description'] = df['Description'].map(find_canonical)
+    return df
+
 
 def map_similar_descriptions(df, threshold=80):
     description_to_group = {}
@@ -862,8 +913,8 @@ def ml_categorise_others(df, score_threshold=75):
     return df
 
 
-def apply_manual_corrections(df_all, cwd):
-    correction_file = fr"{cwd}\InputFiles\Exception_csv\manual_correction.csv"
+def apply_manual_corrections(df_all, person_dir):
+    correction_file = os.path.join(person_dir, 'Exception_csv', 'manual_correction.csv')
     if not os.path.exists(correction_file):
         print("No manual_correction.csv found. Skipping.")
         return df_all
@@ -910,52 +961,159 @@ def apply_manual_corrections(df_all, cwd):
     return df_all
 
 
-def main(cwd):
-    _pipeline_messages.clear()
-    df_all = read_neon(cwd)
-    if df_all is not None:
-        _log(f"✅ Neon: {len(df_all)} transactions loaded")
-    df_all = read_zkb(cwd, df_all)
-    df_all = swisscard(cwd, df_all)
-    df_all = read_postfinance_csv(cwd, df_all)
-    df_all = read_postfinance_xml(cwd, df_all)
+def detect_persons(cwd):
+    """Scan InputFiles/ for person folders (any folder containing Flags/ or Initialisation/).
+    Excludes 'Common' and 'example_data'."""
+    input_dir = os.path.join(cwd, "InputFiles")
+    persons = []
+    for name in sorted(os.listdir(input_dir)):
+        folder = os.path.join(input_dir, name)
+        if os.path.isdir(folder) and name not in ("example_data", "COMMON"):
+            if os.path.isdir(os.path.join(folder, "Flags")) or os.path.isdir(os.path.join(folder, "Initialisation")):
+                persons.append(name)
+    return persons if persons else [DEFAULT_PERSON]
+
+
+def has_common(cwd):
+    """Check if a COMMON folder exists with data."""
+    common_dir = os.path.join(cwd, "InputFiles", "COMMON")
+    return os.path.isdir(common_dir)
+
+
+def _process_person(cwd, person_name):
+    """Run the full pipeline for a single person. Returns (person_name, success)."""
+    person_dir = os.path.join(cwd, "InputFiles", person_name)
+    datasets_dir = os.path.join(cwd, "datasets")
+
+    # Load personal config for this person
+    personal_config = _load_personal_config(person_dir)
+    phone_number = personal_config.get("phone_number", "PHONE_NUMBER")
+
+    # Temporarily set globals for functions that rely on them
+    global _personal_config, PHONE_NUMBER
+    _personal_config = personal_config
+    PHONE_NUMBER = phone_number
+
+    df_all = read_neon(person_dir)
+    df_all = read_zkb(person_dir, df_all)
+    df_all = swisscard(person_dir, df_all)
+    df_all = read_postfinance_csv(person_dir, df_all)
+    df_all = read_postfinance_xml(person_dir, df_all)
 
     if df_all is None or df_all.empty:
-        _log("⚠️ No bank data found in any InputFiles/ folder", "warning")
-        return
+        # Save empty datasets so downstream code doesn't need to check existence
+        person_datasets = os.path.join(datasets_dir, person_name)
+        os.makedirs(person_datasets, exist_ok=True)
+        pd.DataFrame(columns=["year","month","day","category","fix_variable","Description","Amount","Description_original"]).to_csv(os.path.join(person_datasets, "spent_all.csv"), index=False)
+        pd.DataFrame(columns=["year","month","category","fix_variable","Amount"]).to_csv(os.path.join(person_datasets, "spent_category.csv"), index=False)
+        pd.DataFrame(columns=["category"]).to_csv(os.path.join(person_datasets, "category.csv"), index=False)
+        return person_name, False
 
-    _log(f"✅ Total raw transactions: {len(df_all)}")
-
-    # Deduplicate: drop exact duplicate rows from overlapping CSV imports
-    before = len(df_all)
+    # Deduplicate
     df_all = df_all.drop_duplicates(subset=["Date", "Amount", "Description"], keep="first")
-    dupes = before - len(df_all)
-    if dupes > 0:
-        _log(f"🔄 Deduplication: removed {dupes} duplicate rows")
 
-    df_all = initialisation_manual(df_all)
-    df_all = initialisation_taxes(df_all)
+    df_all = initialisation_manual(df_all, person_dir)
+    df_all = initialisation_taxes(df_all, person_dir)
+    df_all["Date"] = pd.to_datetime(df_all["Date"])
+    df_all["month"] = df_all["Date"].dt.month
+    df_all["year"] = df_all["Date"].dt.year
+    if "category" not in df_all.columns:
+        df_all["category"] = np.nan
+    if "sub-category" not in df_all.columns:
+        df_all["sub-category"] = np.nan
     df_all["Description"] = df_all["Description"].astype(str)
-    df_all = categorise(cwd, df_all)
-    df_all = pillar2a(df_all)
+    df_all = categorise(person_dir, df_all)
+    df_all = pillar2a(df_all, person_dir)
     df_all = sbb_half_tax(df_all)
 
-    df_all_save = df_all[["year", "month","day", "category","fix_variable","Description","Amount"]].copy()
-    df_all_save = apply_manual_corrections(df_all_save, cwd)
+    df_all_save = df_all[["year", "month", "day", "category", "fix_variable", "Description", "Amount"]].copy()
+    df_all_save = apply_manual_corrections(df_all_save, person_dir)
 
-    #%% Prepare and save
-    df_group = df_all_save.groupby(["year", "month", "category","fix_variable"], as_index=False)[["Amount"]].sum()  # ,'category_name'
-    
-    df_all_save['Description_original'] =df_all_save['Description']
+    df_group = df_all_save.groupby(["year", "month", "category", "fix_variable"], as_index=False)[["Amount"]].sum()
+
+    df_all_save['Description_original'] = df_all_save['Description']
     df_all_save['Description'] = df_all_save['Description'].str.lower()
-
+    df_all_save = normalize_descriptions_to_flags(df_all_save, person_dir)
     df_all_save = map_similar_descriptions(df_all_save, threshold=95)
-    df_all_save.to_csv(r"{cwd}\datasets\spent_all.csv".format(cwd=cwd),index=False)
-    df_group.to_csv(r"{cwd}\datasets\spent_category.csv".format(cwd=cwd),index=False)
-    pd.DataFrame(df_group["category"].unique(),columns=["category"]).to_csv(r"{cwd}\datasets\category.csv".format(cwd=cwd),index=False)
 
-    n_cat = df_group["category"].nunique()
-    _log(f"✅ Pipeline complete: {len(df_all_save)} transactions, {n_cat} categories")
+    # Save per-person datasets
+    person_datasets = os.path.join(datasets_dir, person_name)
+    os.makedirs(person_datasets, exist_ok=True)
+    df_all_save.to_csv(os.path.join(person_datasets, "spent_all.csv"), index=False)
+    df_group.to_csv(os.path.join(person_datasets, "spent_category.csv"), index=False)
+    pd.DataFrame(df_group["category"].unique(), columns=["category"]).to_csv(os.path.join(person_datasets, "category.csv"), index=False)
+
+    return person_name, len(df_all_save)
+
+
+def main(cwd):
+    _pipeline_messages.clear()
+    persons = detect_persons(cwd)
+    datasets_dir = os.path.join(cwd, "datasets")
+    os.makedirs(datasets_dir, exist_ok=True)
+
+    # Process COMMON if it exists (uses Person_1's flags if COMMON's Flags is empty)
+    if has_common(cwd):
+        common_dir = os.path.join(cwd, "InputFiles", "COMMON")
+        # Check if COMMON has any actual bank data before processing
+        common_has_data = any(
+            os.path.exists(os.path.join(common_dir, d)) and 
+            any(f.endswith('.csv') for f in os.listdir(os.path.join(common_dir, d)))
+            for d in ["neon", "swisscard", "ZKB", "Postfinance", "IB", "Degiro"]
+            if os.path.exists(os.path.join(common_dir, d))
+        )
+        if common_has_data:
+            common_flags = os.path.join(common_dir, "Flags")
+            if not os.path.exists(common_flags) or not os.listdir(common_flags):
+                os.makedirs(common_flags, exist_ok=True)
+                import shutil
+                src_flags = os.path.join(cwd, "InputFiles", persons[0], "Flags")
+                for f in os.listdir(src_flags):
+                    dst = os.path.join(common_flags, f)
+                    if not os.path.exists(dst):
+                        shutil.copy2(os.path.join(src_flags, f), dst)
+            common_init = os.path.join(common_dir, "Initialisation")
+            os.makedirs(common_init, exist_ok=True)
+            if not os.path.exists(os.path.join(common_init, "bank_init.csv")):
+                # Create bank_init with same start date as Person_1 but zero balances
+                src = os.path.join(cwd, "InputFiles", persons[0], "Initialisation", "bank_init.csv")
+                start_date = "01/10/2021"
+                if os.path.exists(src):
+                    df_src = pd.read_csv(src)
+                    row = df_src[df_src["Description"] == "Start Date Dashboard"]
+                    if not row.empty:
+                        start_date = row["Date"].iloc[0]
+                with open(os.path.join(common_init, "bank_init.csv"), 'w') as f:
+                    f.write("Date,Amount,Original amount,Original currency,Exchange rate,Description,Subject,Category,Tags,Wise,Spaces,category\n")
+                    f.write(f"{start_date},,,,,Start Date Dashboard,,,,,,\n")
+                    f.write(f"{start_date},0,,,,salary,,salary,,no,no,salary\n")
+                    f.write(f"{start_date},0,,,,Degiro,,investment,,no,no,investment\n")
+            os.makedirs(os.path.join(common_dir, "Exception_csv"), exist_ok=True)
+            _log(f"\n\U0001f3e0 Processing COMMON...")
+            name, result = _process_person(cwd, "COMMON")
+            if result:
+                _log(f"\u2705 COMMON complete: {result} transactions")
+            else:
+                _log(f"\u26a0\ufe0f No bank data found for COMMON", "warning")
+
+    # Process persons
+    if len(persons) == 1:
+        name, result = _process_person(cwd, persons[0])
+        if result:
+            _log(f"\u2705 {name} complete: {result} transactions")
+        else:
+            _log(f"\u26a0\ufe0f No bank data found for {name}", "warning")
+    else:
+        with ThreadPoolExecutor(max_workers=len(persons)) as executor:
+            futures = {executor.submit(_process_person, cwd, p): p for p in persons}
+            for future in as_completed(futures):
+                name, result = future.result()
+                if result:
+                    _log(f"\u2705 {name} complete: {result} transactions")
+                else:
+                    _log(f"\u26a0\ufe0f No bank data found for {name}", "warning")
+
+
 
 if __name__ == "__main__":
     main(cwd)
