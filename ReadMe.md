@@ -1,6 +1,6 @@
 # 💰 Personal Finance Dashboard
 
-A Dash-based personal finance dashboard that aggregates bank transactions, credit card statements, and stock trading data into interactive visualizations.
+A Dash-based personal finance dashboard that aggregates bank transactions, credit card statements, and stock trading data into interactive visualizations. Supports **multiple persons** and shared household expenses.
 
 ## 🚀 Quick Start
 
@@ -9,26 +9,73 @@ pip install -r requirements.txt
 ```
 
 ### First-time setup
-1. Clone the repo and run `python overview_free.py` once — it will **auto-create** all missing folders and template CSV files
+1. Clone the repo and run `python overview_free.py` once — it will **auto-create** all missing folders and template CSV files under `InputFiles/Person_1/`
 2. Follow the setup steps below to populate your data
 3. Run `python degiro_IB.py` to fetch stock/trading data (requires internet)
 4. Run `python overview_free.py` to launch the dashboard at http://127.0.0.1:8050
 
 ### Updating data
-1. Drop new bank/card CSVs into the corresponding `InputFiles/` folders
+1. Drop new bank/card CSVs into the corresponding `InputFiles/Person_X/` folders
 2. Run `degiro_IB.py` if you have new trading data
 3. Run `overview_free.py` to refresh the dashboard
 
+## 👥 Multi-Person Support
+
+The dashboard supports multiple independent persons and a shared COMMON account:
+
+```
+InputFiles/
+├── Person_1/       # First person (required)
+├── Person_2/       # Second person (optional)
+├── COMMON/         # Shared household expenses (optional)
+└── example_data/
+```
+
+Each person folder has the same structure (neon/, swisscard/, ZKB/, Postfinance/, Degiro/, IB/, Flags/, Initialisation/, Exception_csv/).
+
+- **Person_1 / Person_2** — Fully independent dashboards with their own bank data, flags, investments
+- **COMMON** — Shared expenses (e.g. joint credit card). Processed like a person but split equally among all persons
+- **Combined** — Sum of all persons + full COMMON
+
+### How it works
+- A **person selector** at the top of each tab lets you switch between Person_1, Person_2, or Combined
+- Each person's view includes their own data **plus their share of COMMON** (amount ÷ N persons)
+- Combined view shows the sum of all persons + full COMMON (not divided)
+- If Person_2 or COMMON has no data, empty files are created and they don't affect other persons
+- COMMON uses Person_1's categorization flags if it doesn't have its own
+
+### Adding a new person
+1. Create `InputFiles/Person_X/` with the same subfolder structure
+2. Add bank CSVs, flags, and initialisation files
+3. Re-run the dashboard — it auto-detects person folders
+
+### Performance
+- Multiple persons are processed in **parallel** (ThreadPoolExecutor for bank data, ProcessPoolExecutor for stock data)
+
 ## 📊 Dashboard Overview
 
-The dashboard has **six sections**:
+The dashboard has **three tabs**:
+
+### Tab 1: Finance Dashboard
+- **Person selector** — Switch between persons or Combined view
 - **Filters** — Category, aggregation method, stock view, date range
 - **KPIs** — Income saved YTD (with saving rate), restaurant spend YTD/monthly, dividends YTD, XIRR
 - **Cumulative graph** — Monthly savings, bank balance, cumulative wealth
-- **Investment graph** — Portfolio value vs benchmark (VT ETF), dividends, XIRR, deep finder
+- **Investment graph** — Portfolio value (CHF/USD), invested amount, dividends, XIRR
 - **Spending breakdown** — Waterfall chart (with transaction counts), treemap, stacked area, category rolling averages
 - **Year-over-Year comparison** — Compare any category's monthly spend across years
 - **Transaction table** — Filterable list of all transactions
+
+### Tab 2: Investment Portfolio
+- **Person selector** — Switch between persons or Combined view
+- **KPIs** — Total gain, unrealised gain, realised gain, annualised XIRR (vs VT benchmark)
+- **Portfolio overview** — High level, dividends breakdown, stock breakdown, deep finder
+- **Portfolio details** — Allocation pie, per-stock growth, monthly returns, rolling XIRR
+- **Stock price chart** — Per-stock price history with buy/sell points and average cost
+- **Holdings table** — Current positions with weights
+
+### Tab 3: Buy vs. Rent
+- Real estate purchase vs. renting & investing simulator
 
 ![Dashboard overview](assets/dashboard_top.png)
 
@@ -36,21 +83,21 @@ The dashboard has **six sections**:
 
 ### Step 1: Add your bank data
 
-Drop CSV files into the corresponding folders under `InputFiles/`:
+Drop CSV files into the corresponding folders under `InputFiles/Person_1/` (or Person_2, COMMON):
 
 | Bank/Source | Folder | Format |
 |---|---|---|
-| Neon | `InputFiles/neon/` | Yearly CSVs from the app (semicolon-separated) |
-| Swisscard | `InputFiles/swisscard/` | Download from web portal (comma-separated) |
-| ZKB | `InputFiles/ZKB/` | Export from e-banking (semicolon-separated) |
-| Postfinance | `InputFiles/Postfinance/` | CSV or XML from e-banking |
-| Degiro | `InputFiles/Degiro/` | Yearly transaction CSVs |
-| Interactive Brokers | `InputFiles/IB/` | Activity Statements > Year to date > CSV |
-| Degiro deposits | `InputFiles/Degiro_deposit/` | Account statement CSV |
+| Neon | `Person_1/neon/` | Yearly CSVs from the app (semicolon-separated) |
+| Swisscard | `Person_1/swisscard/` | Download from web portal (comma-separated) |
+| ZKB | `Person_1/ZKB/` | Export from e-banking (semicolon-separated) |
+| Postfinance | `Person_1/Postfinance/` | CSV or XML from e-banking |
+| Degiro | `Person_1/Degiro/` | Yearly transaction CSVs |
+| Interactive Brokers | `Person_1/IB/` | Activity Statements > Year to date > CSV |
+| Degiro deposits | `Person_1/Degiro_deposit/` | Account statement CSV |
 
 ### Step 2: Initialize your starting balances
 
-Edit the files in `InputFiles/Initialisation/` (templates are auto-created):
+Edit the files in `InputFiles/Person_1/Initialisation/` (templates are auto-created):
 
 **bank_init.csv** — Your starting point:
 ```
@@ -82,7 +129,7 @@ Date,Amount,...,Description,...,category
 
 ### Step 3: Set up categorization flags
 
-Edit CSV files in `InputFiles/Flags/` (empty files are auto-created). Each file contains one keyword per line (no header). A transaction is categorized if its description contains any keyword from the flag file.
+Edit CSV files in `InputFiles/Person_1/Flags/` (empty files are auto-created). Each file contains one keyword per line (no header). A transaction is categorized if its description contains any keyword from the flag file.
 
 | Flag file | Category | Example keywords |
 |---|---|---|
@@ -107,9 +154,11 @@ Edit CSV files in `InputFiles/Flags/` (empty files are auto-created). Each file 
 
 ⚠️ **Important**: Flags are checked as substrings, so keep them specific enough to avoid false matches (e.g. `Ooki` would match `Booking.com`).
 
+**Description normalization**: Flag keywords with 6+ characters are also used to normalize transaction descriptions in charts (treemap, etc.). For example, if "Five Spice" is in your restaurant flags, then "Five Spice gmbh", "Five Spice AG" will all appear as "Five Spice" in visualizations. Generic words like "restaurant", "pizzeria", "gastronomie", "filiale", "korean" are excluded from this normalization.
+
 ### Step 4: Exception rules (optional)
 
-**categorization_exceptions.csv** in `InputFiles/Exception_csv/` — Override categorization for specific transactions:
+**categorization_exceptions.csv** in `InputFiles/Person_1/Exception_csv/` — Override categorization for specific transactions:
 ```
 description_substring,amount_min,amount_max,year_condition,year_min,year_max,month_condition,month_min,month_max,date_min,date_max,new_description,new_category,new_month,new_year,subject,category, Memo
 SBB,,-700,,,,,,,,,,,,,,,Half tax annual pass
@@ -118,7 +167,7 @@ SBB,,-700,,,,,,,,,,,,,,,Half tax annual pass
 - Put specific rules before generic ones
 - Use `&` for AND conditions on year/month ranges, `|` for OR
 
-**manual_correction.csv** in `InputFiles/Exception_csv/` — Delete and re-add transactions to fix dates or categories:
+**manual_correction.csv** in `InputFiles/Person_1/Exception_csv/` — Delete and re-add transactions to fix dates or categories:
 ```
 Task,year,month,day,Amount,Description,category,fix_variable
 delete_row,2025,3,31,253,airbnb,holidays,variable
@@ -128,14 +177,14 @@ add_row,2025,2,1,253,airbnb,holidays,variable
 - `add_row` inserts a new transaction
 - Useful for moving refunds to match the original charge date
 
-**personal_config.csv** in `InputFiles/Initialisation/` — Personal settings (auto-created with placeholders):
+**personal_config.csv** in `InputFiles/Person_1/Initialisation/` — Personal settings (auto-created with placeholders):
 ```
 key,value
 phone_number,YOUR_PHONE_NUMBER
 ```
 - `phone_number` — Your Swiss mobile number (used to parse Postfinance Twint descriptions)
 
-**manual_stock_additions.csv** in `InputFiles/IB/` — Manually add stock positions not captured by IB/Degiro exports:
+**manual_stock_additions.csv** in `InputFiles/Person_1/IB/` — Manually add stock positions not captured by IB/Degiro exports:
 ```
 Date,Symbol,Quantity,Asset Category,Currency
 2024-01-15,AAPL,10,Stocks,USD
@@ -148,28 +197,36 @@ Date,Symbol,Quantity,Asset Category,Currency
 ├── overview_free.py          # Main dashboard (run this)
 ├── degiro_IB.py              # Stock data fetcher (run before dashboard)
 ├── main_pandas_exceptions.py # Data processing pipeline
+├── buy_vs_rent.py            # Buy vs rent simulator
 ├── theme.py                  # Theme configuration
 ├── requirements.txt          # Python dependencies
 ├── assets/
 │   └── bootstrap.css         # Custom CSS overrides
-├── datasets/                 # Generated CSVs (auto-created)
-│   ├── spent_all.csv         # All transactions
-│   ├── spent_category.csv    # Monthly category totals
-│   ├── IB_degiro.csv         # Stock portfolio data
-│   ├── snp500.csv            # Benchmark data
-│   └── IB_degiro_cash.csv    # Cash balance
+├── datasets/                 # Generated CSVs (auto-created, per-person)
+│   ├── Person_1/
+│   │   ├── spent_all.csv         # All transactions
+│   │   ├── spent_category.csv    # Monthly category totals
+│   │   ├── IB_degiro.csv         # Stock portfolio data
+│   │   ├── snp500.csv            # Benchmark data
+│   │   ├── IB_degiro_cash.csv    # Cash balance
+│   │   └── trades_split_adjusted.csv
+│   ├── Person_2/            # Same structure (if exists)
+│   └── COMMON/              # Same structure (if exists)
 ├── InputFiles/
-│   ├── neon/                 # Neon bank CSVs
-│   ├── swisscard/            # Swisscard CSVs
-│   ├── ZKB/                  # ZKB bank CSVs
-│   ├── Postfinance/          # Postfinance CSVs/XMLs
-│   ├── Degiro/               # Degiro transaction CSVs
-│   ├── Degiro_deposit/       # Degiro deposit CSVs
-│   ├── IB/                   # Interactive Brokers CSVs
-│   ├── Flags/                # Categorization keyword files
-│   ├── Initialisation/       # Starting balances, pillar 2a & personal config
-│   ├── Exception_csv/        # Categorization overrides & manual corrections
-│   └── example_data/         # Example templates
+│   ├── Person_1/            # First person's data
+│   │   ├── neon/
+│   │   ├── swisscard/
+│   │   ├── ZKB/
+│   │   ├── Postfinance/
+│   │   ├── Degiro/
+│   │   ├── Degiro_deposit/
+│   │   ├── IB/
+│   │   ├── Flags/
+│   │   ├── Initialisation/
+│   │   └── Exception_csv/
+│   ├── Person_2/            # Second person (optional, same structure)
+│   ├── COMMON/              # Shared expenses (optional, same structure)
+│   └── example_data/
 └── BackupScript/             # Legacy/backup scripts
 ```
 
@@ -184,13 +241,17 @@ Date,Symbol,Quantity,Asset Category,Currency
 
 ## 📌 Key Features
 
+- **Multi-person support** — Independent dashboards per person with a Combined view
+- **Shared expenses (COMMON)** — Joint account expenses split equally among persons
 - **Multi-bank support** — Neon, Swisscard, ZKB, Postfinance
-- **Stock portfolio tracking** — Degiro + Interactive Brokers with FX conversion
+- **Stock portfolio tracking** — Degiro + Interactive Brokers with FX conversion (per-person)
 - **XIRR calculation** — True annualized investment return including FX impact
 - **Automatic categorization** — Flag-based keyword matching with exception overrides
+- **Description normalization** — Flag keywords used as canonical names in charts (treemap, etc.)
 - **Year-over-Year comparison** — Compare spending patterns across years
 - **Saving rate KPI** — Track what percentage of income you're saving
 - **Color-coded KPIs** — Green/red indicators vs last year/month
 - **Auto gap-day detection** — Automatically excludes bank holidays from stock data
 - **Manual corrections** — CSV-based system to fix transaction dates and categories
+- **Parallel processing** — Multiple persons processed concurrently for faster startup
 - **Auto-setup** — Creates all required folders and template files on first run
