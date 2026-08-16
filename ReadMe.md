@@ -54,6 +54,8 @@ Each person folder has the same structure (neon/, swisscard/, ZKB/, Postfinance/
 
 ## 📊 Dashboard Overview
 
+![Dashboard overview](assets/dashboard_top.png)
+
 The dashboard has **three tabs**:
 
 ### Tab 1: Finance Dashboard
@@ -66,6 +68,10 @@ The dashboard has **three tabs**:
 - **Year-over-Year comparison** — Compare any category's monthly spend across years
 - **Transaction table** — Filterable list of all transactions
 
+![KPI section](assets/KPI_section.png)
+![Waterfall and treemap](assets/treemap_waterfall.png)
+![Bottom dashboard](assets/bottom_dashboard.png)
+
 ### Tab 2: Investment Portfolio
 - **Person selector** — Switch between persons or Combined view
 - **KPIs** — Total gain, unrealised gain, realised gain, annualised XIRR (vs VT benchmark)
@@ -74,10 +80,14 @@ The dashboard has **three tabs**:
 - **Stock price chart** — Per-stock price history with buy/sell points and average cost
 - **Holdings table** — Current positions with weights
 
+![Portfolio high level](assets/stock_HighLevel.png)
+![Stock details](assets/stock_details.png)
+![Dividends details](assets/dividends_details.png)
+![Deep finder - inception](assets/deep_finder_inception.png)
+![Deep finder - YTD](assets/deep_finder_YTD.png)
+
 ### Tab 3: Buy vs. Rent
 - Real estate purchase vs. renting & investing simulator
-
-![Dashboard overview](assets/dashboard_top.png)
 
 ## 🔧 How to Set It Up
 
