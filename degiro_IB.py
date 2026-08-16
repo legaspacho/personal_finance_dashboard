@@ -618,7 +618,7 @@ def prepare_trading_inputs(plot_graph, manual_date_correction):
     df_final = df_final[~(df_final["Date"].isin(manual_date_correction))].copy()
 
     drop_date_closed = ["2025-01-09T00:00:00.000000000", '']
-    drop_date_closed = ["2025-01-09", '2025-04-18','2025-04-21', '2025-04-22','2024-03-29','2023-04-07','2023-04-15']
+    drop_date_closed = ['2026-11-08',"2025-01-09", '2025-04-18','2025-04-21', '2025-04-22','2024-03-29','2023-04-07','2023-04-15']
     drop_date_closed = pd.to_datetime(drop_date_closed)
 
     df_final = df_final[~(df_final["Date"].isin(drop_date_closed))].copy()

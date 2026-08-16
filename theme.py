@@ -2,7 +2,7 @@
 """
 Created on Thu Nov 11 16:22:07 2021
 
-@author: LHERMITTE_G
+@author: legaspacho
 """
 
 theme = {

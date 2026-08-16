@@ -794,11 +794,23 @@ tab_investment = html.Div(style={'backgroundColor': '#1a1a1a', 'padding': '20px'
                         {"label": "Per-Stock Growth", "value": "per_stock_xirr"},
                         {"label": "Monthly Returns %", "value": "monthly_returns"},
                         {"label": "Rolling XIRR", "value": "rolling_xirr"},
+                        {"label": "XIRR Contributors", "value": "xirr_contributors"},
                     ],
                     className="text-white",
                     inline=True,
                 ),
             ], style={'padding': '8px'}),
+            html.Div([
+                html.Label("Contributors period:", className="text-white", style={'fontSize': '11px', 'marginRight': '5px'}),
+                dcc.DatePickerRange(
+                    id="contributors_date_range",
+                    start_date=None,
+                    end_date=None,
+                    start_date_placeholder_text="Start date",
+                    end_date_placeholder_text="End date",
+                    style={'fontSize': '11px'},
+                ),
+            ], style={'padding': '4px 8px', 'display': 'flex', 'alignItems': 'center'}),
             dcc.Graph(id="portfolio_detail_graph"),
         ], style={'backgroundColor': '#333333'}), width=6),
     ], className="mb-4"),
@@ -1138,7 +1150,7 @@ def main_graphs( spent_aggregation, catgory_include, slider_date, person):
         go.Scatter(
             x=df_kontostand["Date"],
             y=df_kontostand["cum"],
-            name="Konto stand",
+            name="Account balance",
             yaxis='y1',
         )
     )
@@ -1496,7 +1508,7 @@ def update_compare(stock_details, slider_date, person):
             go.Scatter(
                 x=df_IB_degiro_sum["Date"],
                 y=df_IB_degiro_sum["Dividends_tot"],
-                name="Dividents CHF",
+                name="Dividends CHF",
                 yaxis='y2',
             )
         )
@@ -1819,9 +1831,10 @@ def update_investment_kpis(person):
 @app.callback(
     [Output('portfolio_detail_graph', 'figure'),
      Output('holdings_table', 'data'), Output('holdings_table', 'columns')],
-    [Input('portfolio_view', 'value'), Input('investment_person_selector', 'value')],
+    [Input('portfolio_view', 'value'), Input('investment_person_selector', 'value'),
+     Input('contributors_date_range', 'start_date'), Input('contributors_date_range', 'end_date')],
 )
-def update_portfolio(view, person):
+def update_portfolio(view, person, contrib_start, contrib_end):
     df, cash_float, stock_avail = _load_stock_data(person)
     if not stock_avail:
         empty_fig = go.Figure()
@@ -1855,6 +1868,7 @@ def update_portfolio(view, person):
             textfont=dict(size=9),
             domain=dict(x=[0, 0.6]),
             sort=False,
+            hovertemplate="%{label}<br>Value: %{value:,.0f}<br>Share: %{percent:.0%}<extra></extra>",
         ))
         apply_dark_theme(fig,
             legend=dict(x=0.62, y=0.5, xanchor="left", yanchor="middle",
@@ -1918,9 +1932,21 @@ def update_portfolio(view, person):
         df_invest_sum = df_invest.groupby("Date", as_index=False)[["Amount"]].sum().sort_values("Date")
 
         df_portfolio = df.groupby("Date", as_index=False)[["total_chf"]].sum().sort_values("Date")
-        df_portfolio["total_chf"] = df_portfolio["total_chf"] + cash_float
         # Resample to monthly for performance
         df_monthly_val = df_portfolio.set_index("Date").resample("ME").last().reset_index().dropna()
+        # Only add cash_float to the latest month (we don't know historical cash balances)
+        if not df_monthly_val.empty:
+            df_monthly_val.loc[df_monthly_val.index[-1], "total_chf"] += cash_float
+
+        # Apply date range filter from contributor period selector
+        rolling_start = pd.to_datetime(contrib_start) if contrib_start else None
+        rolling_end = pd.to_datetime(contrib_end) if contrib_end else None
+        if rolling_start:
+            df_invest_sum = df_invest_sum[df_invest_sum["Date"] >= rolling_start]
+            df_monthly_val = df_monthly_val[df_monthly_val["Date"] >= rolling_start]
+
+        if rolling_end:
+            df_monthly_val = df_monthly_val[df_monthly_val["Date"] <= rolling_end]
 
         # VT benchmark values
         df_snp = _df_snp_raw.copy()
@@ -1960,6 +1986,59 @@ def update_portfolio(view, person):
         apply_dark_theme(fig, hovermode="x unified",
             xaxis=dict(title="Date"), yaxis=dict(title="XIRR (%)"))
         fig.update_layout(title="Rolling XIRR — Portfolio vs VT Benchmark")
+
+    elif view == "xirr_contributors":
+        # Show each stock's contribution to portfolio return over selected period
+        if contrib_start:
+            cutoff_start = pd.to_datetime(contrib_start)
+        else:
+            cutoff_start = df["Date"].max() - pd.Timedelta(days=90)
+        if contrib_end:
+            cutoff_end = pd.to_datetime(contrib_end)
+        else:
+            cutoff_end = df["Date"].max()
+        label = f"{cutoff_start.strftime('%Y-%m-%d')} to {cutoff_end.strftime('%Y-%m-%d')}"
+        
+        # Get portfolio value at start and end of period per stock
+        df_period = df[(df["Date"] >= cutoff_start) & (df["Date"] <= cutoff_end)].copy()
+        if df_period.empty:
+            fig = go.Figure()
+            apply_dark_theme(fig)
+            fig.add_annotation(text="Not enough data for contribution analysis",
+                xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font=dict(color="white", size=16))
+        else:
+            # Start values: first available date per stock in period
+            df_start = df_period.groupby("Symbol").first().reset_index()
+            df_start["start_value"] = df_start["Stock Quantity"].fillna(0) * df_start["Close_CHF"].fillna(0)
+            # End values: last date
+            df_end = df_period.groupby("Symbol").last().reset_index()
+            df_end["end_value"] = df_end["Stock Quantity"].fillna(0) * df_end["Close_CHF"].fillna(0)
+            
+            df_contrib = pd.merge(
+                df_start[["Symbol", "start_value"]],
+                df_end[["Symbol", "end_value"]],
+                on="Symbol"
+            )
+            total_start = df_contrib["start_value"].sum()
+            if total_start > 0:
+                df_contrib["contribution_pct"] = (df_contrib["end_value"] - df_contrib["start_value"]) / total_start * 100
+            else:
+                df_contrib["contribution_pct"] = 0
+            
+            # Filter to meaningful contributions and sort
+            df_contrib = df_contrib[df_contrib["start_value"].abs() > 1].copy()
+            df_contrib = df_contrib.sort_values("contribution_pct", ascending=False)
+            
+            colors = ["seagreen" if v >= 0 else "crimson" for v in df_contrib["contribution_pct"]]
+            fig = go.Figure(go.Bar(
+                x=df_contrib["Symbol"],
+                y=df_contrib["contribution_pct"],
+                marker_color=colors,
+                text=df_contrib["contribution_pct"].apply(lambda x: f"{x:+.1f}%"),
+                textposition="outside",
+            ))
+            apply_dark_theme(fig, xaxis=dict(title="Symbol"), yaxis=dict(title="Contribution to Return (%)"))
+            fig.update_layout(title=f"XIRR Contributors — {label}")
 
     else:
         fig = go.Figure()
