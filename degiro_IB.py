@@ -266,6 +266,12 @@ def get_daily_OpenClose(symbols, start_date, exception_lst, df_symbol_currency):
                     else:
                         df['Currency'] = market_currency
                 else:
+                    # Already quoted in CHF: no conversion needed. Name the index "Date"
+                    # like the FX-joined branch, otherwise the rows lose their date later.
+                    df.index.name = 'Date'
+                    df['Close_CHF'] = df['Close']
+                    df['Close_CHF_constant'] = df['Close']
+                    df['Dividends_CHF'] = df['Dividends']
                     df['Currency'] = 'CHF'
                 if df is not None:
                     data_frames.append(df)
@@ -474,7 +480,7 @@ def read_IB(file_names):
 def read_deposit():
     df_all = []
     ib_dir = os.path.join(_input_base, 'IB')
-    file_names = [i for i in os.listdir(ib_dir) if i[-4:] == ".csv"]
+    file_names = [i for i in os.listdir(ib_dir) if i[-4:] == ".csv" and not i.startswith("IB_AssetClass_")]
     for file_name in file_names:
         df = read_csv_with_identifier(os.path.join(ib_dir, file_name), "Deposits & Withdrawals")
         if not df.empty:
@@ -551,12 +557,74 @@ def snp500(df_daily):
     df_snp["stock_chf_tot"] = df_snp["shares_stock_div_cum"] * df_snp["Close_CHF"]
 
     df_snp["stock_usd_tot"] = df_snp["stock_chf_tot"] / df_snp["USD_CHF"]
-    df_snp = df_snp[["Date", "stock_chf_tot","stock_usd_tot"]].copy()
+    df_snp = df_snp[["Date", "stock_chf_tot","stock_usd_tot","Close_CHF"]].copy()
     return df_snp
+
+def save_option_underlying_prices(df_symbol_currency, start_date, symbols_with_prices):
+    """Display-only helper for the dashboard's 'Stock Price & Buy Points' chart.
+    Saves the daily CHF close and stock splits of the underlying of every traded option to
+    option_underlyings.csv. Prices are split-adjusted (yfinance), option trade quantities
+    are not, so the dashboard uses the splits to convert the quantities. Nothing else reads
+    this file, so portfolio numbers are unaffected. Failures only print a warning.
+    `symbols_with_prices` is kept for the call signature; held stocks are fetched again
+    here only to get their split history."""
+    out_path = os.path.join(_output_base, 'option_underlyings.csv')
+    frames = []
+    try:
+        opts = df_symbol_currency[df_symbol_currency["Symbol"].astype(str).str.match(r"^\S+ \d{2}[A-Z]{3}\d{2} \S+ [CP]$")]
+        for underlying, currency in opts.assign(U=opts["Symbol"].str.split().str[0])[["U", "Currency"]].drop_duplicates("U").itertuples(index=False):
+            try:
+                df = yf.Ticker(underlying).history(start=start_date, interval="1d")
+                if df.empty:
+                    print(f"⚠️ No price data for option underlying {underlying}")
+                    continue
+                df.index = df.index.date
+                if currency != 'CHF':
+                    rates = get_exchange_rates(currency, 'CHF', start_date)
+                    if rates.empty:
+                        print(f"⚠️ No {currency}/CHF rate for option underlying {underlying}")
+                        continue
+                    df = df.join(rates, how='inner')
+                    df['Close_CHF'] = df['Close'] * df['Rate']
+                else:
+                    df['Close_CHF'] = df['Close']
+                df = df[['Close_CHF', 'Stock Splits']].dropna(subset=['Close_CHF'])
+                df['Date'] = pd.to_datetime(df.index)
+                df['Symbol'] = underlying
+                frames.append(df[['Date', 'Symbol', 'Close_CHF', 'Stock Splits']])
+            except Exception as e:
+                print(f"⚠️ Could not fetch option underlying {underlying}: {e}")
+    except Exception as e:
+        print(f"⚠️ Option underlying prices skipped: {e}")
+    if frames:
+        pd.concat(frames, ignore_index=True).to_csv(out_path, index=False)
+        print(f"✅ Saved prices for {len(frames)} option underlyings to option_underlyings.csv")
+
+def map_ib_symbols(symbols):
+    """Broker symbol -> Yahoo ticker where they differ. Shared by the price pipeline and pnl.py.
+    SP500S -> SP500S.SW was added on 2026-12-21 (before it, SP500S had no price and counted 0)."""
+    s = symbols.replace({"NNND": "NNND.F", "UEI": "TRN.MI"}, regex=True)
+    return s.replace({"SP500S": "SP500S.SW"})  # exact match; UBS S&P 500 hCHF ETF, IE00BD34DB16, SIX
+
+def write_pnl():
+    """Realised / open / income P&L files from the broker files (see pnl.py). Never raises."""
+    try:
+        import pnl
+        pnl.build(_input_base, _output_base, _isin_mapping, get_exchange_rates,
+                  read_csv_with_identifier, map_ib_symbols)
+    except Exception as e:
+        print(f"⚠️ P&L files not written: {e}")
+        return
+    try:
+        import pnl_check
+        pnl_check.run(_input_base, _output_base, _output_base, read_csv_with_identifier,
+                      get_exchange_rates, map_ib_symbols, verbose=False)
+    except Exception as e:
+        print(f"⚠️ P&L check not written: {e}")
 
 def prepare_trading_inputs(plot_graph, manual_date_correction):
     ib_dir = os.path.join(_input_base, 'IB')
-    file_names_IB = [i for i in os.listdir(ib_dir) if i[-4:] == ".csv" and i != "manual_stock_additions.csv"]
+    file_names_IB = [i for i in os.listdir(ib_dir) if i[-4:] == ".csv" and i != "manual_stock_additions.csv" and not i.startswith("IB_AssetClass_")]
 
     # Read IB trades (may be empty if no IB CSVs)
     if file_names_IB:
@@ -576,7 +644,7 @@ def prepare_trading_inputs(plot_graph, manual_date_correction):
     df_all = df_all.groupby(['Date', 'Symbol',"Asset Category","Currency"], as_index=False)['Quantity'].sum()
     
     df_all = df_all[df_all["Asset Category"] != "Forex"].copy()
-    df_all['Symbol'] = df_all['Symbol'].replace({"NNND":"NNND.F","UEI" : "TRN.MI"}, regex=True)
+    df_all['Symbol'] = map_ib_symbols(df_all['Symbol'])
     df_symbol_currency = df_all[["Symbol", "Currency"]].copy()
     df_symbol_currency = df_symbol_currency.drop_duplicates(subset=['Symbol', 'Currency'])
     
@@ -623,6 +691,8 @@ def prepare_trading_inputs(plot_graph, manual_date_correction):
 
     df_final = df_final[~(df_final["Date"].isin(drop_date_closed))].copy()
     df_final.to_csv(os.path.join(_output_base, 'IB_degiro.csv'), index=False)
+    save_option_underlying_prices(df_symbol_currency, start_date, set(stock_data["Symbol"].dropna().unique()))
+    write_pnl()
     
     # Extract cash balance from the most recent IB file (optional)
     df_cash = pd.DataFrame()
@@ -649,6 +719,37 @@ def prepare_trading_inputs(plot_graph, manual_date_correction):
     df_daily = read_deposit()
     df_snp = snp500(df_daily)
     df_snp.to_csv(os.path.join(_output_base, 'snp500.csv'), index=False)
+    df_daily.to_csv(os.path.join(_output_base, 'deposits.csv'), index=False)
+
+    # Read IB Asset Class files for daily NAV and cash (optional)
+    ib_dir = os.path.join(_input_base, 'IB')
+    nav_files = [f for f in os.listdir(ib_dir) if f.startswith("IB_AssetClass_") and f.endswith(".csv")]
+    if nav_files:
+        nav_dfs = []
+        for nf in nav_files:
+            try:
+                df_nav_raw = pd.read_csv(os.path.join(ib_dir, nf), header=None)
+                # Find the data rows: column 0 = "Allocation by Asset Class", column 1 = "Data"
+                mask = (df_nav_raw.iloc[:, 0] == "Allocation by Asset Class") & (df_nav_raw.iloc[:, 1] == "Data")
+                df_nav_data = df_nav_raw[mask].copy()
+                if not df_nav_data.empty:
+                    df_nav_data = df_nav_data.iloc[:, 2:].copy()
+                    # Find header row to get column names
+                    header_mask = (df_nav_raw.iloc[:, 0] == "Allocation by Asset Class") & (df_nav_raw.iloc[:, 1] == "Header")
+                    if header_mask.any():
+                        header_cols = df_nav_raw[header_mask].iloc[0, 2:].tolist()
+                        df_nav_data.columns = header_cols
+                    df_nav_data["Date"] = pd.to_datetime(df_nav_data["Date"], format="%Y%m%d")
+                    for col in ["Cash", "NAV"]:
+                        if col in df_nav_data.columns:
+                            df_nav_data[col] = pd.to_numeric(df_nav_data[col], errors="coerce")
+                    nav_dfs.append(df_nav_data[["Date", "Cash", "NAV"]].dropna())
+            except Exception as e:
+                print(f"⚠️ Could not read {nf}: {e}")
+        if nav_dfs:
+            df_nav_all = pd.concat(nav_dfs, ignore_index=True).drop_duplicates(subset=["Date"]).sort_values("Date")
+            df_nav_all.to_csv(os.path.join(_output_base, 'daily_nav.csv'), index=False)
+            print(f"✅ Loaded {len(df_nav_all)} daily NAV records from {len(nav_files)} IB AssetClass files")
 
     if plot_graph == True:
         df_final_sum = df_final.groupby(["Date"], as_index=False)[['Dividends_tot',"total_chf"]].sum()  # ,'category_name'        

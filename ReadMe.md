@@ -60,10 +60,10 @@ The dashboard has **three tabs**:
 
 ### Tab 1: Finance Dashboard
 - **Person selector** — Switch between persons or Combined view
-- **Filters** — Category, aggregation method, stock view, date range
-- **KPIs** — Income saved YTD (with saving rate), restaurant spend YTD/monthly, dividends YTD, XIRR
+- **Filters** — Date range (year ticks), category multi-select, spending aggregation, area chart grouping
+- **KPIs** — Net worth (vs 12 months ago, incl. pillar 2a), portfolio value, saving rate YTD, income saved YTD, dividends YTD (market gain YTD, XIRR), and spend YTD for a selectable category
 - **Cumulative graph** — Monthly savings, bank balance, cumulative wealth
-- **Investment graph** — Portfolio value (CHF/USD), invested amount, dividends, XIRR
+- **Investment graph** — Portfolio value (CHF/USD), invested amount, dividends, XIRR; view selector (high level, dividends, stocks, deep finder) in the chart header
 - **Spending breakdown** — Waterfall chart (with transaction counts), treemap, stacked area, category rolling averages
 - **Year-over-Year comparison** — Compare any category's monthly spend across years
 - **Transaction table** — Filterable list of all transactions
@@ -77,7 +77,7 @@ The dashboard has **three tabs**:
 - **KPIs** — Total gain, unrealised gain, realised gain, annualised XIRR (vs VT benchmark)
 - **Portfolio overview** — High level, dividends breakdown, stock breakdown, deep finder
 - **Portfolio details** — Allocation pie, per-stock growth, monthly returns, rolling XIRR
-- **Stock price chart** — Per-stock price history with buy/sell points and average cost
+- **Stock price chart** — Per-stock price history with buy/sell points and average cost. Option trades are shown on the underlying's chart as the stock-equivalent trade in CHF (shares controlled × underlying price, display only); underlyings traded only through options appear as "<ticker> (options)" (prices from `datasets/<person>/option_underlyings.csv`, written by `degiro_IB.py`)
 - **Holdings table** — Current positions with weights
 
 ![Portfolio high level](assets/stock_HighLevel.png)
