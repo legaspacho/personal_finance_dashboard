@@ -46,3 +46,8 @@ InputFiles/Exception_csv/
 # Python cache
 __pycache__/
 *.pyc
+
+# Local-only notes and backups (never commit)
+/BACKLOG.md
+*.bak
+*.bak_*
