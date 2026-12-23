@@ -27,6 +27,8 @@
 
 # Ignore all CSVs everywhere else
 *.csv
+# ...except the starter flag lists for new users
+!/InputFiles/example_data/Flags/*.csv
 
 # Ignore BackupScript entirely
 /BackupScript/

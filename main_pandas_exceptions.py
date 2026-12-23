@@ -5,6 +5,7 @@ import pandas as pd
 from datetime import datetime
 import numpy as np
 import os
+import shutil
 from rapidfuzz import process, fuzz
 import re
 import unicodedata
@@ -47,11 +48,17 @@ def ensure_project_structure(cwd):
         "flag_restaurant", "flag_salary", "flag_sport", "flag_taxes",
         "flag_transportation", "flag_twint",
     ]
+    starter_dir = os.path.join(cwd, "InputFiles", "example_data", "Flags")
     for f in flag_files:
         p = os.path.join(person_dir, "Flags", f"{f}.csv")
         if not os.path.exists(p):
-            open(p, 'w').close()
-            print(f"Created empty flag file: {f}.csv")
+            starter = os.path.join(starter_dir, f"{f}.csv")
+            if os.path.exists(starter):
+                shutil.copyfile(starter, p)
+                print(f"Created flag file from starter list: {f}.csv")
+            else:
+                open(p, 'w').close()
+                print(f"Created empty flag file: {f}.csv")
 
     templates = {
         "Initialisation/bank_init.csv":
@@ -206,12 +213,19 @@ def read_flags(person_dir):
         if filename.endswith(".csv"):
             varname = os.path.splitext(filename)[0]  # e.g., e.csv → e
             path = os.path.join(flag_dir, filename)
-            flags = (
-                pd.read_csv(path, header=None)[0]  # first column
-                .dropna()
-                .map(str.strip)
-                .tolist()
-            )
+            try:
+                flags = (
+                    pd.read_csv(path, header=None)[0]  # first column
+                    .dropna()
+                    .astype(str)
+                    .map(str.strip)
+                    .tolist()
+                )
+                # case-insensitive: plain keywords lower-cased; regex flags kept as written
+                # (lower-casing would turn \D into \d), flag_match uses re.IGNORECASE for them
+                flags = [f if f.lower().startswith("re:") else f.lower() for f in flags]
+            except pd.errors.EmptyDataError:  # empty flag file (e.g. new user)
+                flags = []
             globals()[varname] = flags   # creates variable like e, flag_utilities
             print(f"Loaded {varname} with {len(flags)} items.")
     
@@ -596,17 +610,17 @@ def categorise(person_dir, df_all):
                 df_all.loc[index, "category"] = "restaurant"
                 
                 for flag_res in flag_holidays: #IF I wrote before doing the neon transfer the subject
-                    if (flag_res in str(df_all.loc[index, "Subject"])):
+                    if flag_match(flag_res, df_all.loc[index, "Subject"]):
                         df_all.loc[index, "Description"] = "Twint"
                         df_all.loc[index, "category"] = "holidays"
                 
                 for flag_other_lvl2 in flag_other: #IF I wrote before doing the neon transfer the subject
-                    if (flag_other_lvl2 in str(df_all.loc[index, "Subject"])):
+                    if flag_match(flag_other_lvl2, df_all.loc[index, "Subject"]):
                         df_all.loc[index, "Description"] = "Twint_present"
                         df_all.loc[index, "category"] = "others"
                 
                 for flag_other_lvl2 in flag_sport: #IF I wrote before doing the neon transfer the subject
-                    if (flag_other_lvl2 in str(df_all.loc[index, "Subject"])):
+                    if flag_match(flag_other_lvl2, df_all.loc[index, "Subject"]):
                         df_all.loc[index, "Description"] = "Twint_sport"
                         df_all.loc[index, "category"] = "sport"
                         
@@ -630,7 +644,7 @@ def categorise(person_dir, df_all):
 
         #Entertainment
         for flag in flag_entertainment:
-            if (flag in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "entertainment"
                 skip = True
         #Drop rows (swiss card for double counting etc)
@@ -866,7 +880,11 @@ def normalize_descriptions_to_flags(df, person_dir):
     for filename in os.listdir(flag_dir):
         if filename.endswith(".csv") and filename not in ("flag_drop_row.csv", "flag_twint.csv"):
             path = os.path.join(flag_dir, filename)
-            flags = pd.read_csv(path, header=None)[0].dropna().map(str.strip).tolist()
+            try:
+                flags = pd.read_csv(path, header=None)[0].dropna().astype(str).map(str.strip).tolist()
+            except pd.errors.EmptyDataError:  # empty flag file
+                flags = []
+            flags = [f for f in flags if not f.lower().startswith("re:")]  # regex flags have no display name
             all_flags.extend(flags)
 
     # Sort by length descending so longer/more specific flags match first
