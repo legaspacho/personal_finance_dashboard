@@ -8,6 +8,9 @@ A Dash-based personal finance dashboard that aggregates bank transactions, credi
 pip install -r requirements.txt
 ```
 
+### Try it first with demo data
+`python make_demo.py` builds a `demo/` folder with two years of made-up bank transactions and IB trades (VT, AAPL, MSFT, GOOGL; prices are real, from Yahoo) and opens the dashboard on it at http://127.0.0.1:8060. It never touches your own `InputFiles/` or `datasets/`, and it can run next to your own dashboard. Rerun it to rebuild the demo; delete `demo/` when you no longer need it.
+
 ### First-time setup
 1. Clone the repo, install the packages (above), and run `python overview_free.py` once: it **auto-creates** all missing folders and template CSV files under `InputFiles/Person_1/`, with starter flag lists.
 2. Export your bank and broker files and put them in the folders described in [Step 1](#step-1-add-your-bank-data), then fill in the [initial balances](#step-2-initialize-your-starting-balances).
@@ -21,6 +24,20 @@ pip install -r requirements.txt
 ### Updating data
 1. Drop new bank/card/broker files into the corresponding `InputFiles/Person_X/` folders
 2. Close the running dashboard, then double-click `run.bat` again (or `python run.py --skip-prices` if there are no new trades)
+
+### Behind a company proxy (SSL errors)
+On some company networks an SSL-inspection proxy re-signs web traffic with the company's own certificate. Python does not trust it, so you get `SSL certificate problem: self signed certificate in certificate chain`: stock prices stay empty ("possibly delisted") and `pip install` fails. `check_setup.py` reports this as an SSL failure.
+
+Fix (Windows): build a certificate bundle from Python's default list plus the certificates Windows already trusts, at `~/.certs/ca-bundle-corp.pem` (run in a Command Prompt):
+
+```bat
+py -3 -c "import os,ssl,certifi; d=os.path.expanduser('~/.certs'); os.makedirs(d,exist_ok=True); c=[open(certifi.where()).read()]+[ssl.DER_cert_to_PEM_cert(x) for s in ('ROOT','CA') for x,e,_ in ssl.enum_certificates(s) if e=='x509_asn']; open(os.path.join(d,'ca-bundle-corp.pem'),'w').write(chr(10).join(c))"
+```
+
+- `degiro_IB.py` and `check_setup.py` use this file automatically when it exists (as `CURL_CA_BUNDLE`, which yfinance reads). Certificate checks stay on.
+- For pip: `py -3 -m pip install --cert %USERPROFILE%\.certs\ca-bundle-corp.pem -r requirements.txt`, or set the `PIP_CERT` environment variable to that path.
+- Run the command again if prices break again after IT renews the proxy certificate.
+- macOS/Linux: ask IT for the company root certificate (PEM) and append it to a copy of `certifi`'s bundle at the same path.
 
 ## 👥 Multi-Person Support
 
@@ -108,18 +125,18 @@ Put the exported files into the folders under `InputFiles/Person_1/` (or `Person
 | Degiro trades | `Degiro/` | Transactions CSV, **German** + `isin_to_ticker.csv` |
 | Degiro deposits | `Degiro_deposit/` | Account statement CSV, **German** |
 
-Details per source. *How to export* steps marked TODO still need to be confirmed in the bank's app or portal.
+Details per source. The *How to export* steps follow the banks' current apps and portals (checked December 2026); menu names can change.
 
-- **Neon**: account statement per year, e.g. `2025_account_statements.csv`. Columns used: `Date` (YYYY-MM-DD), `Amount`, `Original currency`, `Description`, `Subject`, `Category`. *How to export:* TODO.
-- **ZKB**: columns used: `Date` (DD.MM.YYYY), `Booking text`, `Curr`, `Credit CHF`, `Debit CHF`; the file must also contain `ZKB reference`, `Payment purpose`, `Details`, `Reference number`, `Balance CHF`, `Amount details` (standard export). *How to export:* TODO (e-banking language set to English).
-- **Swisscard**: columns used: `Transaction date` (day first), `Description`, `Currency`, `Amount` (positive = spending). *How to export:* TODO.
-- **PostFinance**: CSV in French; the info lines above the table are skipped automatically. Columns used: `Date` (DD.MM.YYYY), `Texte de notification`, `Crédit en CHF`, `Débit en CHF`. If you receive TWINT payments, set `phone_number` in `Initialisation/personal_config.csv` as it appears in the TWINT descriptions. *How to export:* TODO.
+- **Neon**: account statement per year, e.g. `2025_account_statements.csv`. Columns used: `Date` (YYYY-MM-DD), `Amount`, `Original currency`, `Description`, `Subject`, `Category`. *How to export:* neon has no web banking: in the app, *Profile > Account statements*, pick a year and download the CSV (named like `2025_account_statements.csv`). One file per year.
+- **ZKB**: columns used: `Date` (DD.MM.YYYY), `Booking text`, `Curr`, `Credit CHF`, `Debit CHF`; the file must also contain `ZKB reference`, `Payment purpose`, `Details`, `Reference number`, `Balance CHF`, `Amount details` (standard export). *How to export:* in ZKB eBanking (language set to English), open the account, go to its transactions, choose *Export* > CSV and set the period. eBanking shows the last two years of transactions, so export regularly.
+- **Swisscard**: columns used: `Transaction date` (day first), `Description`, `Currency`, `Amount` (positive = spending). *How to export:* the Swisscard app itself only offers PDF; use Swisscard *Web Services* in a browser (swisscard.ch, login confirmed in the app) and download the transactions as CSV.
+- **PostFinance**: CSV in French; the info lines above the table are skipped automatically. Columns used: `Date` (DD.MM.YYYY), `Texte de notification`, `Crédit en CHF`, `Débit en CHF`. If you receive TWINT payments, set `phone_number` in `Initialisation/personal_config.csv` as it appears in the TWINT descriptions. *How to export:* in PostFinance E-Finance (language set to French), open *Bewegungsübersicht / Aperçu des mouvements*, pick the account, *All movements*, set the period, then *Exporter* (CSV).
 - **Interactive Brokers** (`IB/`):
   - Activity Statement per calendar year as CSV, named by year: `2024.csv`, `2025.csv`, ... (*Activity Statements > Year to date > CSV*; use a full-year period for past years). The code reads the `Trades`, `Deposits & Withdrawals` and `Cash Report` sections; the cash balance comes from the newest `<year>.csv`. Re-export the current year to update it.
-  - Optional, for the daily cash and NAV history: `IB_AssetClass_<year>.csv`, a report with an `Allocation by Asset Class` section with daily `Date` (YYYYMMDD), `Cash` and `NAV`. *How to export:* TODO.
+  - Optional, for the daily cash and NAV history: `IB_AssetClass_<year>.csv`, a report with an `Allocation by Asset Class` section with daily `Date` (YYYYMMDD), `Cash` and `NAV`. *How to export:* in IBKR Portal, *PortfolioAnalyst > Reports*, create a custom report with the section *Allocation by Asset Class*, daily frequency, one calendar year, and download it as CSV (IB FAQ: daily NAV comes from this section).
   - Optional: `manual_stock_additions.csv` (`Date,Symbol,Quantity,Asset Category,Currency`) for positions that are missing from the statements.
-- **Degiro trades** (`Degiro/`): *Transactions* export in German, one file per year is fine. Columns used: `Datum` (DD-MM-YYYY), `Produkt`, `ISIN`, `Anzahl`, `Wert`, and the currency in the 9th column. Fill `isin_to_ticker.csv` with one row per ISIN (`ISIN,Symbol`, e.g. `US0378331005,AAPL`) so the prices can be fetched from Yahoo. *How to export:* TODO.
-- **Degiro deposits** (`Degiro_deposit/`): *Account statement* (Kontoübersicht) in German. Rows with `Beschreibung` = `Einzahlung` / `Auszahlung` are counted as deposits / withdrawals; columns used: `Datum` (DD/MM/YYYY), `Beschreibung`, `Saldo`. *How to export:* TODO.
+- **Degiro trades** (`Degiro/`): *Transactions* export in German, one file per year is fine. Columns used: `Datum` (DD-MM-YYYY), `Produkt`, `ISIN`, `Anzahl`, `Wert`, and the currency in the 9th column. Fill `isin_to_ticker.csv` with one row per ISIN (`ISIN,Symbol`, e.g. `US0378331005,AAPL`) so the prices can be fetched from Yahoo. *How to export:* in DEGIRO (web, language German), *Inbox > Transactions*, set the period (start before your first trade), *Export* > CSV (`Transactions.csv`).
+- **Degiro deposits** (`Degiro_deposit/`): *Account statement* (Kontoübersicht) in German. Rows with `Beschreibung` = `Einzahlung` / `Auszahlung` are counted as deposits / withdrawals; columns used: `Datum` (DD/MM/YYYY), `Beschreibung`, `Saldo`. DEGIRO's header is shifted by one column: the amount of each movement sits under `Saldo`, the running balance in the unnamed column after it, and the code relies on that. *How to export:* *Inbox > Account statement* (Kontoübersicht), same period, *Export* > CSV (`Account.csv`).
 
 Run `python check_setup.py` after adding files: it reports files in the wrong format or folder.
 
@@ -228,6 +245,7 @@ Date,Symbol,Quantity,Asset Category,Currency
 ```
 ├── run.bat / run.py          # Start here: check setup -> prices -> dashboard
 ├── check_setup.py            # Setup checker (read-only, one-line fixes)
+├── make_demo.py              # Demo data folder (demo/) + dashboard on port 8060
 ├── overview_free.py          # Main dashboard
 ├── degiro_IB.py              # Stock data fetcher (run before dashboard)
 ├── main_pandas_exceptions.py # Data processing pipeline
