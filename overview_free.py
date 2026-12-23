@@ -11,6 +11,7 @@ from datetime import datetime
 import dash_bootstrap_components as dbc
 from dash import Input, Output, html, dcc, dash
 from main_pandas_exceptions import main, _pipeline_messages, detect_persons
+import data_tab
 from buy_vs_rent import calculate_mortgage_schedule, calculate_property_investment_summary, simulate_rent_vs_investment
 from dash.dash_table import DataTable, Format
 from scipy.optimize import root
@@ -299,7 +300,7 @@ list_columns_type = [
     {"id": "Description", "name": "Description", "type": "text"},
     {"id": "Amount", "name": "Amount", "type": "numeric"},
 ]
-categories_include = ["all","taxes","investment","holidays","housing","restaurant","insurance","transportation","sport","others","food","entertainment","clothes","health"]
+categories_include = ["all","taxes","investment","holidays","housing","restaurant","insurance","transportation","sport","others","food","entertainment","subscriptions","clothes","health"]
 
 def generate_months():
     current_date = datetime.now()
@@ -844,17 +845,25 @@ except Exception as e:
     print(f"Warning: Could not load stock data: {e}")
     _df_ib_degiro_raw = pd.DataFrame(columns=["Date","Symbol","Stock Quantity","Close_CHF","Dividends_tot","total_chf","total_chf_constant"])
 
-# Load auxiliary stock CSVs once at startup (snp500 from first person that has it)
-_df_snp_raw = pd.DataFrame(columns=["Date","stock_chf_tot","stock_usd_tot"])
-for _p in _persons:
-    _snp_path = path / _p / "snp500.csv"
-    if _snp_path.exists():
-        try:
-            _df_snp_raw = pd.read_csv(_snp_path)
-            _df_snp_raw["Date"] = pd.to_datetime(_df_snp_raw["Date"])
-            break
-        except Exception:
-            pass
+# Load auxiliary stock CSVs once at startup (snp500 from first person that has it);
+# refreshed by the "Reload data" button (data_tab).
+def _load_snp():
+    for _p in _persons:
+        _snp_path = path / _p / "snp500.csv"
+        if _snp_path.exists():
+            try:
+                df = pd.read_csv(_snp_path)
+                df["Date"] = pd.to_datetime(df["Date"])
+                return df
+            except Exception:
+                pass
+    return pd.DataFrame(columns=["Date","stock_chf_tot","stock_usd_tot"])
+
+def _refresh_cached_data():
+    global _df_snp_raw
+    _df_snp_raw = _load_snp()
+
+_df_snp_raw = _load_snp()
 
 # Broker deposits (exact settle dates from IB/Degiro) and daily IB NAV are per person:
 # datasets/<person>/deposits.csv and daily_nav.csv, written by degiro_IB.py.
@@ -1173,7 +1182,7 @@ tab_investment = html.Div(style={'backgroundColor': '#1a1a1a', 'padding': '20px'
 ])
 
 app.layout = html.Div(style={'backgroundColor': '#1a1a1a'}, children=[
-    dcc.Tabs(id='main-tabs', value='tab-finance', children=[
+    dcc.Tabs(id='main-tabs', value='tab-finance', persistence=True, persistence_type='session', children=[
         dcc.Tab(label='Finance Dashboard', value='tab-finance',
             style={'backgroundColor': '#333333', 'color': 'white', 'padding': '10px'},
             selected_style={'backgroundColor': '#1a1a1a', 'color': 'white', 'borderTop': '2px solid #119dff', 'padding': '10px'},
@@ -1186,8 +1195,13 @@ app.layout = html.Div(style={'backgroundColor': '#1a1a1a'}, children=[
             style={'backgroundColor': '#333333', 'color': 'white', 'padding': '10px'},
             selected_style={'backgroundColor': '#1a1a1a', 'color': 'white', 'borderTop': '2px solid #119dff', 'padding': '10px'},
             children=[tab_buy_vs_rent]),
+        dcc.Tab(label='Data & categories', value='tab-data',
+            style={'backgroundColor': '#333333', 'color': 'white', 'padding': '10px'},
+            selected_style={'backgroundColor': '#1a1a1a', 'color': 'white', 'borderTop': '2px solid #119dff', 'padding': '10px'},
+            children=[data_tab.build_tab(cwd, _persons)]),
     ]),
 ])
+data_tab.register_callbacks(app, cwd, _persons, after_reload=_refresh_cached_data)
 
 
 def _month_start(dates):
@@ -1756,6 +1770,7 @@ def area_category_graph(catgory_include, slider_date, aggregate_category, person
                                 "restaurant",
                                 "food",
                                 "entertainment",
+                                "subscriptions",
                                 "others",
                                 "health",
                                 "clothes",
@@ -2526,29 +2541,33 @@ def update_portfolio(view, person, contrib_start, contrib_end):
         df_alloc.loc[len(df_alloc)] = {"Symbol": "Cash", "value": cash_float}
         total_val = df_alloc["value"].sum()
         df_alloc["pct"] = df_alloc["value"] / total_val * 100
-        df_small = df_alloc[df_alloc["pct"] < 1]
-        df_alloc = df_alloc[df_alloc["pct"] >= 1].copy()
+        # Slices under 2% are grouped (their names are listed on hover); labels sit outside
+        # the slices with leader lines, so no legend is needed.
+        other_label = "Other (<2%)"
+        df_alloc["detail"] = ""
+        df_small = df_alloc[(df_alloc["pct"] < 2) & (df_alloc["Symbol"] != "Cash")]
+        df_alloc = df_alloc[(df_alloc["pct"] >= 2) | (df_alloc["Symbol"] == "Cash")].copy()
         if not df_small.empty:
-            df_alloc.loc[len(df_alloc)] = {"Symbol": "Other (<1%)", "value": df_small["value"].sum(), "pct": df_small["pct"].sum()}
-        # Ensure Cash and Other appear last in the pie
-        sort_order = {"Cash": 1, "Other (<1%)": 2}
+            names = ", ".join(df_small["Symbol"].astype(str))
+            detail = "<br>".join(names[i:i + 60] for i in range(0, len(names), 60))
+            df_alloc.loc[len(df_alloc)] = {"Symbol": other_label, "value": df_small["value"].sum(),
+                                           "pct": df_small["pct"].sum(), "detail": f"<br>{len(df_small)} positions: {detail}"}
+        # Cash and Other last
+        sort_order = {"Cash": 1, other_label: 2}
         df_alloc["_sort"] = df_alloc["Symbol"].map(sort_order).fillna(0)
         df_alloc = df_alloc.sort_values(["_sort", "value"], ascending=[True, False]).drop(columns="_sort")
         fig = go.Figure(go.Pie(
-            labels=df_alloc["Symbol"], values=df_alloc["value"],
-            textinfo="label+percent", hole=0.4,
-            textfont=dict(size=9),
-            domain=dict(x=[0, 0.6]),
-            sort=False,
-            hovertemplate="%{label}<br>Value: %{value:,.0f}<br>Share: %{percent:.0%}<extra></extra>",
+            labels=df_alloc["Symbol"], values=df_alloc["value"], customdata=df_alloc["detail"],
+            textinfo="label+percent", textposition="outside", texttemplate="%{label} %{percent:.1%}",
+            hole=0.45, textfont=dict(size=11, color="white"), automargin=True,
+            marker=dict(line=dict(color="#1a1a1a", width=1)),
+            sort=False, direction="clockwise", rotation=90,
+            hovertemplate="%{label}<br>Value: %{value:,.0f} CHF<br>Share: %{percent:.1%}%{customdata}<extra></extra>",
         ))
-        apply_dark_theme(fig,
-            legend=dict(x=0.62, y=0.5, xanchor="left", yanchor="middle",
-                        orientation="v", font=dict(size=9)),
-        )
+        apply_dark_theme(fig)
         _note = _portfolio_as_of_note(df.attrs.get("last_dates", {}))
         fig.update_layout(title="Current Portfolio Allocation" + (f"<br><sup>{_note}</sup>" if _note else ""),
-                          margin=dict(t=40, b=20, l=20, r=20))
+                          showlegend=False, margin=dict(t=60, b=30, l=30, r=30))
 
     elif view == "per_stock_xirr":
         _, df_spend_all = _load_datasets(person)

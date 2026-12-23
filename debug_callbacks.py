@@ -35,6 +35,8 @@ for person in targets:
     print(f"\n===== {person}")
     ok = bad = 0
     for key, cb in app.callback_map.items():
+        if "callback" not in cb:      # clientside (JavaScript) callback
+            continue
         fn = cb["callback"]
         fn = getattr(fn, "__wrapped__", fn)
         args = []
