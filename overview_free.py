@@ -72,7 +72,13 @@ def _load_datasets(person=None):
             df_common_all["Amount"] = df_common_all["Amount"] / n_persons
             df_all = pd.concat([df_all, df_common_all], ignore_index=True)
 
-    df_category.loc[:, "day"] = 1
+    # Typed columns so an empty person (header-only CSVs, no bank data yet) behaves like a
+    # normal one: .loc[:, "day"] = 1 raises on a frame without rows, plain assignment does not.
+    for df in (df_category, df_all):
+        for col in ("year", "month", "day", "Amount"):
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+    df_category["day"] = 1
     df_category["Date"] = pd.to_datetime(df_category[["year", "month", "day"]])
     df_all["Date"] = pd.to_datetime(df_all[["year", "month", "day"]])
     return df_category, df_all
@@ -1337,6 +1343,20 @@ def update_category_kpi(category, person):
 def update_month_slider_label(slider_date):
     return f"{months.get(slider_date[0], '?')} → {months.get(slider_date[1], '?')}"
 
+def _no_bank_data_fig(person):
+    """Figure with a setup hint, for Finance-tab charts when a person has no bank data yet."""
+    who = person if person and person != "Combined" else "any person"
+    folder = f"InputFiles/{person}/&lt;bank&gt;/" if person and person != "Combined" else "InputFiles/&lt;person&gt;/&lt;bank&gt;/"
+    fig = go.Figure()
+    apply_dark_theme(fig)
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False)
+    fig.add_annotation(text=f"No bank data for {who} yet:<br>add CSVs to {folder} and run check_setup.py",
+                       xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False,
+                       font=dict(color="white", size=15))
+    return fig
+
+
 @app.callback(
         Output("category_time", "figure"),
         Input("person_selector", "value"),
@@ -1345,6 +1365,8 @@ def update_month_slider_label(slider_date):
 def all_graphs(person):
 
     df_finance_raw, _ = _load_datasets(person)
+    if df_finance_raw.empty:
+        return _no_bank_data_fig(person)
 
     df_category_sum = df_finance_raw
     df_category_sum = df_category_sum[~((df_category_sum["category"] == "taxes")
@@ -1433,6 +1455,8 @@ def main_graphs( spent_aggregation, catgory_include, slider_date, person):
     end_date_str = months[slider_date[1]] + '-01'
 
     df_finance_raw, df_finance_raw_all = _load_datasets(person)
+    if df_finance_raw_all.empty:
+        return _no_bank_data_fig(person), _no_bank_data_fig(person), _no_bank_data_fig(person), []
 
     df_finance = df_finance_raw[(df_finance_raw["Date"] >= start_date_str) & (df_finance_raw["Date"] <= end_date_str)].copy()
     df_finance_all = df_finance_raw_all[(df_finance_raw_all["Date"] >= start_date_str) & (df_finance_raw_all["Date"] <= end_date_str)].copy()
@@ -1661,6 +1685,8 @@ def area_category_graph(catgory_include, slider_date, aggregate_category, person
     end_date_str = months[slider_date[1]] + '-01'
 
     df_finance_raw, df_finance_raw_all = _load_datasets(person)
+    if df_finance_raw_all.empty:
+        return _no_bank_data_fig(person)
 
     #Filtering date
     df_finance = df_finance_raw[(df_finance_raw["Date"] >= start_date_str) & (df_finance_raw["Date"] <= end_date_str)].copy()
@@ -2002,6 +2028,8 @@ def update_compare(stock_details, slider_date, person):
     df_IB_degiro_sum = df_IB_degiro_sum.sort_values(by='Date')
 
     df_IB_degiro_sum[["Amount_cum", "Dividends_tot", "total_chf",'total_chf_constant']] = df_IB_degiro_sum[["Amount_cum", "Dividends_tot", "total_chf",'total_chf_constant']].ffill()
+    if df_IB_degiro_sum["Amount_cum"].isna().all():  # no deposits in the bank data (e.g. no bank files yet)
+        df_IB_degiro_sum["Amount_cum"] = 0.0
     current_year = pd.Timestamp.now().year
     df_current_year = df_IB_degiro_sum[df_IB_degiro_sum['Date'].dt.year == current_year].copy()
 
@@ -2247,6 +2275,8 @@ def update_compare(stock_details, slider_date, person):
 )
 def update_yoy(category, person):
     df, _ = _load_datasets(person)
+    if df.empty:
+        return _no_bank_data_fig(person)
     df = df[df["category"] == category].copy()
     df = df.groupby(["year", "month"], as_index=False)[["Amount"]].sum()
     df["Amount"] = df["Amount"] * -1
