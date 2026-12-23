@@ -178,6 +178,8 @@ Edit CSV files in `InputFiles/Person_1/Flags/`. On first run, missing flag files
 
 - **Regex flags**: a line starting with `re:` is a regular expression, e.g. `re:swiss\d{8}` matches `SWISS7242351329178`. Lines cannot contain commas, so write `\d{8}` rather than `\d{8,}`.
 - Upper/lower case does not matter, in any flag file.
+- **Subject rule**: a transaction that no keyword matched (still "others") is matched once more on its *Subject* (e.g. Neon's subject "Flight Lisbon" -> holidays via `flight`). It never overrides a category that is already set.
+- **In the dashboard**: the *Data & categories* tab lists uncategorised descriptions, lets you add a keyword to a flag file in one click, shows how recent each data source is, and reloads the data without restarting.
 - After each run, `InputFiles/<Person>/Exception_csv/unmatched_descriptions.csv` lists descriptions no flag matched, most frequent first: use it to grow your flag files.
 
 | Flag file | Category | Example keywords |
@@ -189,8 +191,9 @@ Edit CSV files in `InputFiles/Person_1/Flags/`. On first run, missing flag files
 | `flag_taxes.csv` | taxes | `Kanton Zurich`, `Steueramt` |
 | `flag_transportation.csv` | transportation | `SBB`, `Lime` |
 | `flag_insurance.csv` | insurance | `Sanitas`, `CSS` |
+| `flag_subscriptions.csv` | subscriptions (fixed cost) | `Spotify`, `Netflix`, `Apple.com`, `Yallo` |
 | `flag_holidays.csv` | holidays | `SNCF`, `Airbnb`, `hotel` |
-| `flag_entertainment.csv` | entertainment | `Spotify`, `Netflix`, `cinema` |
+| `flag_entertainment.csv` | entertainment | `cinema`, `Ticketcorner`, `Steam` |
 | `flag_sport.csv` | sport | `Decathlon`, `ski pass` |
 | `flag_health.csv` | health | `pharmacy`, `Amavita` |
 | `flag_clothes.csv` | clothes | `Zara`, `H&M` |

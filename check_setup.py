@@ -22,7 +22,7 @@ REQUIRED_DIRS = ["neon", "swisscard", "Degiro", "Degiro_deposit", "IB",
 FLAG_FILES = ["flag_clothes", "flag_drop_row", "flag_entertainment", "flag_food",
               "flag_health", "flag_holidays", "flag_house", "flag_insurance",
               "flag_investments", "flag_other", "flag_pillar2a", "flag_pirates",
-              "flag_restaurant", "flag_salary", "flag_sport", "flag_taxes",
+              "flag_restaurant", "flag_salary", "flag_sport", "flag_subscriptions", "flag_taxes",
               "flag_transportation", "flag_twint"]
 EXCEPTION_COLS = ["description_substring", "amount_min", "amount_max", "year_condition",
                   "year_min", "year_max", "month_condition", "month_min", "month_max",
@@ -178,9 +178,12 @@ def check_flags(r, pdir):
     fdir = os.path.join(pdir, "Flags")
     missing = [f for f in FLAG_FILES if not os.path.exists(os.path.join(fdir, f + ".csv"))]
     if missing:
-        what = "all flag files are missing" if len(missing) == len(FLAG_FILES) else f"missing flag files: {missing}"
-        r.fail(f"{what} (categorisation crashes)",
-               "copy them from InputFiles/example_data/Flags/ (or create empty files)")
+        if len(missing) == len(FLAG_FILES):
+            r.fail("all flag files are missing: nothing can be categorised",
+                   "copy them from InputFiles/example_data/Flags/")
+        else:
+            r.warn(f"missing flag files (treated as empty): {missing}",
+                   "copy them from InputFiles/example_data/Flags/ to use the starter keywords")
     empty, total, problems = [], 0, 0
     for f in FLAG_FILES:
         p = os.path.join(fdir, f + ".csv")
@@ -208,7 +211,7 @@ def check_flags(r, pdir):
                 except re.error as e:
                     problems += 1
                     r.fail(f"{f}.csv: invalid regex '{it}': {e}")
-    if not missing and not problems:
+    if len(missing) < len(FLAG_FILES) and not problems:
         r.ok(f"{len(FLAG_FILES)} flag files, {total} keywords" + (f" (empty: {', '.join(empty)})" if empty else ""))
     report = os.path.join(pdir, "Exception_csv", "unmatched_descriptions.csv")
     if os.path.exists(report):

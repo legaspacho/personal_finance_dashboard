@@ -29,6 +29,22 @@ def _get_person_dir(cwd, person=None):
     person = person or DEFAULT_PERSON
     return os.path.join(cwd, "InputFiles", person)
 
+FLAG_FILES = [
+    "flag_clothes", "flag_drop_row", "flag_entertainment", "flag_food",
+    "flag_health", "flag_holidays", "flag_house", "flag_insurance",
+    "flag_investments", "flag_other", "flag_pillar2a", "flag_pirates",
+    "flag_restaurant", "flag_salary", "flag_sport", "flag_subscriptions", "flag_taxes",
+    "flag_transportation", "flag_twint",
+]
+
+# Flag lists tried on the Subject of rows that no description flag matched (first match wins)
+SUBJECT_RULE_CATEGORIES = [
+    ("flag_holidays", "holidays"), ("flag_restaurant", "restaurant"), ("flag_sport", "sport"),
+    ("flag_entertainment", "entertainment"), ("flag_food", "food"), ("flag_clothes", "clothes"),
+    ("flag_health", "health"), ("flag_transportation", "transportation"), ("flag_house", "housing"),
+    ("flag_subscriptions", "subscriptions"), ("flag_insurance", "insurance"),
+]
+
 def ensure_project_structure(cwd):
     """Create missing directories and template CSV files for first-time setup."""
     person_dir = _get_person_dir(cwd)
@@ -41,13 +57,7 @@ def ensure_project_structure(cwd):
     os.makedirs(os.path.join(cwd, "InputFiles", "example_data"), exist_ok=True)
     os.makedirs(os.path.join(cwd, "datasets"), exist_ok=True)
 
-    flag_files = [
-        "flag_clothes", "flag_drop_row", "flag_entertainment", "flag_food",
-        "flag_health", "flag_holidays", "flag_house", "flag_insurance",
-        "flag_investments", "flag_other", "flag_pillar2a", "flag_pirates",
-        "flag_restaurant", "flag_salary", "flag_sport", "flag_taxes",
-        "flag_transportation", "flag_twint",
-    ]
+    flag_files = FLAG_FILES
     starter_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "InputFiles", "example_data", "Flags")
     for f in flag_files:
         p = os.path.join(person_dir, "Flags", f"{f}.csv")
@@ -208,6 +218,8 @@ def read_flags(person_dir):
     if not os.path.exists(flag_dir):
         print(f"⚠️ Folder {flag_dir} not found — no flags loaded.")
 
+    for name in FLAG_FILES:
+        globals()[name] = []
     # Loop through all CSVs and create variables dynamically
     for filename in os.listdir(flag_dir):
         if filename.endswith(".csv"):
@@ -577,6 +589,11 @@ def categorise(person_dir, df_all):
             if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "insurance"
                 skip = True
+        #Subscriptions (streaming, apps, mobile plans...)
+        for flag in flag_subscriptions:
+            if (flag_match(flag, row["Description"])) & (skip == False):
+                df_all.loc[index, "category"] = "subscriptions"
+                skip = True
         #Food
         for flag in flag_food:
             if (flag_match(flag, row["Description"])) & (skip == False):
@@ -661,7 +678,19 @@ def categorise(person_dir, df_all):
     
                 skip = True
 
-        if not skip and df_all.loc[index, "category"] == "others":
+        # Subject rule: a row no description flag matched (still "others") is matched on its
+        # Subject (e.g. Neon's "Flight Lisbon"), same keywords and order; categories already set
+        # (by a flag or the foreign-currency rule) are never overridden.
+        if not skip and index in df_all.index and df_all.loc[index, "category"] == "others":
+            subject = str(row.get("Subject", "") or "").strip()
+            if subject and subject.lower() != "nan":
+                for flag_name, cat_name in SUBJECT_RULE_CATEGORIES:
+                    if any(flag_match(f, subject) for f in globals().get(flag_name, [])):
+                        df_all.loc[index, "category"] = cat_name
+                        skip = True
+                        break
+
+        if not skip and index in df_all.index and df_all.loc[index, "category"] == "others":
             unmatched_idx.append(index)
 
     _write_unmatched_report(person_dir, df_all, unmatched_idx)
@@ -748,7 +777,7 @@ def sbb_half_tax(df_all):
     df_all["day"] = df_all["Date"].dt.day
         
     #Add fix and variable categories
-    fix_list = ["housing", "transportation", "insurance", "taxes"]
+    fix_list = ["housing", "transportation", "insurance", "taxes", "subscriptions"]
     df_all.loc[df_all["category"].isin(fix_list),"fix_variable"] = "fix"
     df_all.loc[~df_all["category"].isin(fix_list),"fix_variable"] = "variable"
     return df_all
