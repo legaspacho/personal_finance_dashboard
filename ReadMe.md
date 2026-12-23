@@ -9,15 +9,18 @@ pip install -r requirements.txt
 ```
 
 ### First-time setup
-1. Clone the repo and run `python overview_free.py` once — it will **auto-create** all missing folders and template CSV files under `InputFiles/Person_1/`
-2. Follow the setup steps below to populate your data
-3. Run `python degiro_IB.py` to fetch stock/trading data (requires internet)
-4. Run `python overview_free.py` to launch the dashboard at http://127.0.0.1:8050
+1. Clone the repo, install the packages (above), and run `python overview_free.py` once: it **auto-creates** all missing folders and template CSV files under `InputFiles/Person_1/`, with starter flag lists.
+2. Export your bank and broker files and put them in the folders described in [Step 1](#step-1-add-your-bank-data), then fill in the [initial balances](#step-2-initialize-your-starting-balances).
+3. Start the dashboard: **double-click `run.bat`** (Windows) or run `python run.py`. It runs three steps and stops at the first problem:
+   1. `check_setup.py` checks the setup (missing folders or files, template values, unreadable flag files, Yahoo access) and prints a one-line fix for each problem. It changes nothing; you can also run it alone (`--offline` skips the Yahoo check).
+   2. `degiro_IB.py` fetches stock prices, only if you have IB or Degiro files (about a minute, needs internet).
+   3. `overview_free.py` processes the bank data and opens the dashboard at http://127.0.0.1:8050.
+
+   Options: `--skip-prices` (use the last saved prices), `--force` (continue despite a FAIL), `--no-browser`. Set the `PORT` environment variable to use another port.
 
 ### Updating data
-1. Drop new bank/card CSVs into the corresponding `InputFiles/Person_X/` folders
-2. Run `degiro_IB.py` if you have new trading data
-3. Run `overview_free.py` to refresh the dashboard
+1. Drop new bank/card/broker files into the corresponding `InputFiles/Person_X/` folders
+2. Close the running dashboard, then double-click `run.bat` again (or `python run.py --skip-prices` if there are no new trades)
 
 ## 👥 Multi-Person Support
 
@@ -28,7 +31,7 @@ InputFiles/
 ├── Person_1/       # First person (required)
 ├── Person_2/       # Second person (optional)
 ├── COMMON/         # Shared household expenses (optional)
-└── example_data/
+└── example_data/        # Templates and starter flag lists (Flags/)
 ```
 
 Each person folder has the same structure (neon/, swisscard/, ZKB/, Postfinance/, Degiro/, IB/, Flags/, Initialisation/, Exception_csv/).
@@ -93,17 +96,32 @@ The dashboard has **three tabs**:
 
 ### Step 1: Add your bank data
 
-Drop CSV files into the corresponding folders under `InputFiles/Person_1/` (or Person_2, COMMON):
+Put the exported files into the folders under `InputFiles/Person_1/` (or `Person_2`, `COMMON`). File names do not matter unless stated, and several files per folder are fine (e.g. one per year): overlapping transactions are de-duplicated on date, amount and description. Some exports must be in a specific **language**, because the code reads their column names.
 
-| Bank/Source | Folder | Format |
+| Source | Folder | Format the code expects |
 |---|---|---|
-| Neon | `Person_1/neon/` | Yearly CSVs from the app (semicolon-separated) |
-| Swisscard | `Person_1/swisscard/` | Download from web portal (comma-separated) |
-| ZKB | `Person_1/ZKB/` | Export from e-banking (semicolon-separated) |
-| Postfinance | `Person_1/Postfinance/` | CSV or XML from e-banking |
-| Degiro | `Person_1/Degiro/` | Yearly transaction CSVs |
-| Interactive Brokers | `Person_1/IB/` | Activity Statements > Year to date > CSV |
-| Degiro deposits | `Person_1/Degiro_deposit/` | Account statement CSV |
+| Neon | `neon/` | CSV, `;`-separated |
+| ZKB | `ZKB/` | CSV, `;`-separated, **English** e-banking |
+| Swisscard | `swisscard/` | CSV, `,`-separated |
+| PostFinance | `Postfinance/` | CSV, **French** (XML import is not available yet) |
+| Interactive Brokers | `IB/` | Activity Statement CSV per year, named `<year>.csv` + optional NAV report |
+| Degiro trades | `Degiro/` | Transactions CSV, **German** + `isin_to_ticker.csv` |
+| Degiro deposits | `Degiro_deposit/` | Account statement CSV, **German** |
+
+Details per source. *How to export* steps marked TODO still need to be confirmed in the bank's app or portal.
+
+- **Neon**: account statement per year, e.g. `2025_account_statements.csv`. Columns used: `Date` (YYYY-MM-DD), `Amount`, `Original currency`, `Description`, `Subject`, `Category`. *How to export:* TODO.
+- **ZKB**: columns used: `Date` (DD.MM.YYYY), `Booking text`, `Curr`, `Credit CHF`, `Debit CHF`; the file must also contain `ZKB reference`, `Payment purpose`, `Details`, `Reference number`, `Balance CHF`, `Amount details` (standard export). *How to export:* TODO (e-banking language set to English).
+- **Swisscard**: columns used: `Transaction date` (day first), `Description`, `Currency`, `Amount` (positive = spending). *How to export:* TODO.
+- **PostFinance**: CSV in French; the info lines above the table are skipped automatically. Columns used: `Date` (DD.MM.YYYY), `Texte de notification`, `Crédit en CHF`, `Débit en CHF`. If you receive TWINT payments, set `phone_number` in `Initialisation/personal_config.csv` as it appears in the TWINT descriptions. *How to export:* TODO.
+- **Interactive Brokers** (`IB/`):
+  - Activity Statement per calendar year as CSV, named by year: `2024.csv`, `2025.csv`, ... (*Activity Statements > Year to date > CSV*; use a full-year period for past years). The code reads the `Trades`, `Deposits & Withdrawals` and `Cash Report` sections; the cash balance comes from the newest `<year>.csv`. Re-export the current year to update it.
+  - Optional, for the daily cash and NAV history: `IB_AssetClass_<year>.csv`, a report with an `Allocation by Asset Class` section with daily `Date` (YYYYMMDD), `Cash` and `NAV`. *How to export:* TODO.
+  - Optional: `manual_stock_additions.csv` (`Date,Symbol,Quantity,Asset Category,Currency`) for positions that are missing from the statements.
+- **Degiro trades** (`Degiro/`): *Transactions* export in German, one file per year is fine. Columns used: `Datum` (DD-MM-YYYY), `Produkt`, `ISIN`, `Anzahl`, `Wert`, and the currency in the 9th column. Fill `isin_to_ticker.csv` with one row per ISIN (`ISIN,Symbol`, e.g. `US0378331005,AAPL`) so the prices can be fetched from Yahoo. *How to export:* TODO.
+- **Degiro deposits** (`Degiro_deposit/`): *Account statement* (Kontoübersicht) in German. Rows with `Beschreibung` = `Einzahlung` / `Auszahlung` are counted as deposits / withdrawals; columns used: `Datum` (DD/MM/YYYY), `Beschreibung`, `Saldo`. *How to export:* TODO.
+
+Run `python check_setup.py` after adding files: it reports files in the wrong format or folder.
 
 ### Step 2: Initialize your starting balances
 
@@ -139,7 +157,11 @@ Date,Amount,...,Description,...,category
 
 ### Step 3: Set up categorization flags
 
-Edit CSV files in `InputFiles/Person_1/Flags/` (empty files are auto-created). Each file contains one keyword per line (no header). A transaction is categorized if its description contains any keyword from the flag file.
+Edit CSV files in `InputFiles/Person_1/Flags/`. On first run, missing flag files are created from the starter lists in `InputFiles/example_data/Flags/` (common Swiss merchants such as Migros, Coop, SBB, Swisscom), so most transactions are categorized from day one. Each file contains one keyword per line (no header). A transaction is categorized if its description contains any keyword from the flag file (case-insensitive).
+
+- **Regex flags**: a line starting with `re:` is a regular expression, e.g. `re:swiss\d{8}` matches `SWISS7242351329178`. Lines cannot contain commas, so write `\d{8}` rather than `\d{8,}`.
+- Upper/lower case does not matter, in any flag file.
+- After each run, `InputFiles/<Person>/Exception_csv/unmatched_descriptions.csv` lists descriptions no flag matched, most frequent first: use it to grow your flag files.
 
 | Flag file | Category | Example keywords |
 |---|---|---|
@@ -204,7 +226,9 @@ Date,Symbol,Quantity,Asset Category,Currency
 ## 📁 Repository Structure
 
 ```
-├── overview_free.py          # Main dashboard (run this)
+├── run.bat / run.py          # Start here: check setup -> prices -> dashboard
+├── check_setup.py            # Setup checker (read-only, one-line fixes)
+├── overview_free.py          # Main dashboard
 ├── degiro_IB.py              # Stock data fetcher (run before dashboard)
 ├── main_pandas_exceptions.py # Data processing pipeline
 ├── buy_vs_rent.py            # Buy vs rent simulator
