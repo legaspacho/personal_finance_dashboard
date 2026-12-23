@@ -31,7 +31,7 @@ _persons = detect_persons(cwd)
 _person_options = [{"label": p, "value": p} for p in _persons] + [{"label": "Combined", "value": "Combined"}]
 
 # Shared constant for investment deposit description filter
-INVESTMENT_DESC_FILTER = "degiro|interactive brockers"
+INVESTMENT_DESC_FILTER = "degiro|interactive brockers|interactive brokers"  # "brockers": spelling used by Neon
 
 def _load_datasets(person=None):
     """Load spent_all and spent_category for a given person or combined.

@@ -551,7 +551,17 @@ def snp500(df_daily):
     combined_data["Date"] = pd.to_datetime(combined_data["Date"] )
     combined_data = combined_data[["Date","Close_CHF", "Dividends_CHF",'USD_CHF']].copy()
 
-    df_snp = pd.merge(combined_data, df_daily, on = ["Date"], how = 'left')
+    # A deposit on a day without a VT price (weekend, US holiday) buys on the next day with a
+    # price; an exact-date merge silently dropped it from the benchmark.
+    deposits = df_daily[["Date", "total_invested_chf"]].copy()
+    deposits["Date"] = pd.to_datetime(deposits["Date"])
+    trading_days = combined_data[["Date"]].sort_values("Date").rename(columns={"Date": "trade_date"})
+    deposits = pd.merge_asof(deposits.sort_values("Date"), trading_days, left_on="Date",
+                             right_on="trade_date", direction="forward")
+    deposits = (deposits.dropna(subset=["trade_date"])
+                .groupby("trade_date", as_index=False)["total_invested_chf"].sum()
+                .rename(columns={"trade_date": "Date"}))
+    df_snp = pd.merge(combined_data, deposits, on = ["Date"], how = 'left')
     df_snp["total_invested_chf"] = df_snp["total_invested_chf"].fillna(0)
     df_snp["shares_eq"] = df_snp["total_invested_chf"] / df_snp["Close_CHF"]
 

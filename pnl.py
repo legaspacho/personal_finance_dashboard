@@ -24,6 +24,10 @@ import numpy as np
 import pandas as pd
 
 _EPS = 1e-9
+# pnl_realised.csv always gets this header, also when nothing was sold yet (readers expect it)
+REALISED_COLUMNS = ["Date", "Broker", "Symbol", "Category", "Currency", "Quantity", "Side", "Opened",
+                    "Proceeds_local", "Cost_local", "Realized_local", "FX_close", "Realized_CHF",
+                    "Realized_CHF_hist"]
 _OPTION_RE = re.compile(r"^\S+ \d{2}[A-Z]{3}\d{2} \S+ [CP]$")
 
 
@@ -122,7 +126,7 @@ class Ledger:
     def _record(self, key, date, qty_closed, close_cash, open_cash, close_chf, open_chf, fx_close, opened):
         m = self.meta[key]
         realised_local = close_cash + open_cash
-        self.realised.append({
+        self.realised.append({  # keys must match REALISED_COLUMNS
             "Date": pd.Timestamp(date).date(), "Broker": m["broker"], "Symbol": m["symbol"],
             "Category": m["category"], "Currency": m["currency"],
             "Quantity": qty_closed, "Side": "short" if qty_closed < 0 else "long",
@@ -601,7 +605,7 @@ def build(input_base, output_base, isin_mapping, get_fx, read_section, map_symbo
         issues.append({"Date": "", "Broker": "", "Symbol": "", "Issue": f"no {cur}/CHF rate: amounts in {cur} left without CHF value"})
 
     out = {
-        "pnl_realised": pd.DataFrame(ledger.realised),
+        "pnl_realised": pd.DataFrame(ledger.realised, columns=REALISED_COLUMNS),
         "pnl_open": ledger.open_positions(),
         "pnl_income": pd.DataFrame(income, columns=["Date", "Broker", "Type", "Symbol", "Currency",
                                                     "Amount_local", "Amount_CHF", "Description"]),
