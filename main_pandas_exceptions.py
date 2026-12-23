@@ -190,6 +190,12 @@ def pillar2a(df_all, person_dir):
 
     return df_all
 
+def flag_match(flag, text):
+    """Substring match (case-insensitive). A flag starting with 're:' is a regex, e.g. 're:swiss\d{8,}'."""
+    text = str(text)
+    if flag.lower().startswith("re:"):
+        return re.search(flag[3:], text, re.IGNORECASE) is not None
+    return flag.lower() in text.lower()
 def read_flags(person_dir):
     flag_dir = os.path.join(person_dir, 'Flags')
     if not os.path.exists(flag_dir):
@@ -483,17 +489,41 @@ def read_postfinance_csv(person_dir, df_prev):
     return df_all
 
 
+def _write_unmatched_report(person_dir, df_all, idx):
+    """Write Exception_csv/unmatched_descriptions.csv: descriptions that matched no flag,
+    grouped (digit runs of 4+ collapsed to '#', e.g. 'swiss#'), most frequent first."""
+    idx = [i for i in idx if i in df_all.index]
+    out = os.path.join(person_dir, "Exception_csv", "unmatched_descriptions.csv")
+    if not idx:
+        pd.DataFrame(columns=["pattern", "count", "total_amount", "last_date", "example"]).to_csv(out, index=False)
+        print("Unmatched descriptions: none")
+        return
+    d = df_all.loc[idx, ["Date", "Amount", "Description"]].copy()
+    d["Description"] = d["Description"].astype(str)
+    d["pattern"] = d["Description"].str.replace(r"\d{4,}", "#", regex=True).str.strip()
+    rep = d.groupby("pattern").agg(
+        count=("Amount", "size"),
+        total_amount=("Amount", lambda x: round(pd.to_numeric(x, errors="coerce").sum(), 2)),
+        last_date=("Date", "max"),
+        example=("Description", "first"),
+    ).reset_index()
+    rep["abs_total"] = rep["total_amount"].abs()
+    rep = rep.sort_values(["count", "abs_total"], ascending=False).drop(columns="abs_total")
+    rep.to_csv(out, index=False)
+    print(f"Unmatched descriptions: {len(rep)} patterns ({len(d)} rows) -> {out}")
+
 def categorise(person_dir, df_all):
     read_flags(person_dir)
     df_all['category'] = df_all['category'].astype('object')
     df_all.loc[(df_all["Original currency"].notna()) & (df_all["category"].isna()) & (df_all["Original currency"] != "CHF"), 'category'] = "holidays"
     df_all.loc[df_all["category"].isna(), 'category'] = "others"
+    unmatched_idx = []  # rows no flag matched and still "others" -> candidates for new flags
     
     for index, row in df_all.iterrows():
         #Salary
         skip = False
         for flag in flag_salary:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "salary"
                 skip = True
                 if flag.lower() != "salary": #Note de frais et voyage rembourse
@@ -501,68 +531,68 @@ def categorise(person_dir, df_all):
                     df_all.loc[index, "category"] = "salary"
         #Investments
         for flag in flag_investments:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "investment"
                 skip = True
                 if "WIR Bank" in df_all.loc[index, "Description"]: 
                     df_all.loc[index, "Description"] = "Viac 3a"
         
         for flag in flag_pillar2a:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "pillar2a"
                 skip = True
         
         #Housing
         for flag in flag_house:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "housing"
                 skip = True
         #Taxes
         for flag in flag_taxes:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "taxes"
                 skip = True
 
         #Transportation
         for flag in flag_transportation:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "transportation"
                 skip = True
         #Insurance
         for flag in flag_insurance:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "insurance"
                 skip = True
         #Food
         for flag in flag_food:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "food"
                 skip = True
         #Clothes
         for flag in flag_clothes:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "clothes"
                 skip = True
         #Other
         for flag in flag_other:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "others"
                 skip = True
         #Sport
         for flag in flag_sport:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "sport"
                 skip = True
 
         #Health
         for flag in flag_health:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "health"
                 skip = True
         
         #Restaurant
         for flag in flag_restaurant:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "restaurant"
                 
                 for flag_res in flag_holidays: #IF I wrote before doing the neon transfer the subject
@@ -594,7 +624,7 @@ def categorise(person_dir, df_all):
         
         #Holidays
         for flag in flag_holidays:
-                if (flag.lower() in row["Description"].lower()) & (skip ==False):
+                if (flag_match(flag, row["Description"])) & (skip ==False):
                     skip = True
                     df_all.loc[index, "category"] = "holidays"
 
@@ -607,15 +637,20 @@ def categorise(person_dir, df_all):
         drop_row_start = _personal_config.get("drop_row_start_date", "2022-07-11")
         drop_row_dt = datetime.strptime(drop_row_start, "%Y-%m-%d")
         for flag in flag_drop_row:
-            if (flag.lower() in row["Description"].lower()) & (row["Date"] >= drop_row_dt) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (row["Date"] >= drop_row_dt) & (skip == False):
                 df_all = df_all.drop(labels=index, axis=0)
                 skip = True
 
         for flag in flag_pirates:
-            if (flag.lower() in row["Description"].lower()) & (skip == False):
+            if (flag_match(flag, row["Description"])) & (skip == False):
                 df_all.loc[index, "category"] = "website"
     
                 skip = True
+
+        if not skip and df_all.loc[index, "category"] == "others":
+            unmatched_idx.append(index)
+
+    _write_unmatched_report(person_dir, df_all, unmatched_idx)
 
     df_all["Date"] = pd.to_datetime(dict(year=df_all.year, month=df_all.month, day=df_all.Date.dt.day))
     df_all = apply_exceptions(person_dir, df_all)

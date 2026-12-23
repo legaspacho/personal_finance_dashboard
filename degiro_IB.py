@@ -13,6 +13,11 @@ import pandas as pd
 from datetime import datetime
 import numpy as np
 import os
+# Company SSL-inspection proxy re-signs Yahoo traffic; curl_cffi (used by yfinance) needs a bundle
+# with the company root CA (certifi + company root CA + proxy cert), created at ~/.certs/ca-bundle-corp.pem.
+_corp_ca = os.path.join(os.path.expanduser("~"), ".certs", "ca-bundle-corp.pem")
+if os.path.exists(_corp_ca):
+    os.environ.setdefault("CURL_CA_BUNDLE", _corp_ca)
 import yfinance as yf
 from datetime import timedelta
 
@@ -622,6 +627,21 @@ def write_pnl():
     except Exception as e:
         print(f"⚠️ P&L check not written: {e}")
 
+def drop_incomplete_trailing_days(df_final, min_ratio=0.8):
+    """Drop dates at the END of the series with fewer than min_ratio x the rows of the
+    previous date. Yahoo sometimes returns the latest session with NaN prices, so stocks
+    are missing that day while options (flat-priced up to today) still have rows, and
+    the portfolio total collapses on the last day. Dates inside the history are untouched."""
+    counts = df_final.groupby("Date").size().sort_index()
+    dropped = []
+    while len(counts) >= 2 and counts.iloc[-1] < min_ratio * counts.iloc[-2]:
+        dropped.append(f"{counts.index[-1]:%Y-%m-%d} ({counts.iloc[-1]} vs {counts.iloc[-2]} rows)")
+        counts = counts.iloc[:-1]
+    if dropped:
+        print(f"Dropped incomplete trailing days: {', '.join(dropped)}")
+        df_final = df_final[df_final["Date"] <= counts.index[-1]].copy()
+    return df_final
+
 def prepare_trading_inputs(plot_graph, manual_date_correction):
     ib_dir = os.path.join(_input_base, 'IB')
     file_names_IB = [i for i in os.listdir(ib_dir) if i[-4:] == ".csv" and i != "manual_stock_additions.csv" and not i.startswith("IB_AssetClass_")]
@@ -690,6 +710,7 @@ def prepare_trading_inputs(plot_graph, manual_date_correction):
     drop_date_closed = pd.to_datetime(drop_date_closed)
 
     df_final = df_final[~(df_final["Date"].isin(drop_date_closed))].copy()
+    df_final = drop_incomplete_trailing_days(df_final)
     df_final.to_csv(os.path.join(_output_base, 'IB_degiro.csv'), index=False)
     save_option_underlying_prices(df_symbol_currency, start_date, set(stock_data["Symbol"].dropna().unique()))
     write_pnl()

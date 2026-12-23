@@ -2516,7 +2516,8 @@ def update_portfolio(view, person, contrib_start, contrib_end):
             legend=dict(x=0.62, y=0.5, xanchor="left", yanchor="middle",
                         orientation="v", font=dict(size=9)),
         )
-        fig.update_layout(title="Current Portfolio Allocation",
+        _note = _portfolio_as_of_note(df.attrs.get("last_dates", {}))
+        fig.update_layout(title="Current Portfolio Allocation" + (f"<br><sup>{_note}</sup>" if _note else ""),
                           margin=dict(t=40, b=20, l=20, r=20))
 
     elif view == "per_stock_xirr":
