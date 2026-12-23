@@ -4,6 +4,7 @@ Usage:  py -3 run.py                  check -> degiro_IB.py (if broker files) ->
         py -3 run.py --skip-prices    do not run degiro_IB.py (faster, uses the last prices)
         py -3 run.py --force          continue even if check_setup.py reports a FAIL
         py -3 run.py --no-browser     do not open the browser
+        py -3 run.py --data DIR       use another data folder (InputFiles/, datasets/), e.g. demo
 On Windows you can also double-click run.bat.
 """
 import os
@@ -14,7 +15,8 @@ import time
 import urllib.request
 import webbrowser
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.abspath(__file__))   # code folder
+DATA = ROOT                                         # data folder, see --data
 URL = f"http://127.0.0.1:{os.getenv('PORT', '8050')}"   # Dash also reads PORT
 
 
@@ -31,12 +33,12 @@ def step(title):
 
 
 def run(script, *args):
-    """Run a project script with the same Python, from the project folder (the scripts use the cwd)."""
-    return subprocess.call([sys.executable, os.path.join(ROOT, script), *args], cwd=ROOT)
+    """Run a project script with the same Python, from the data folder (the scripts use the cwd)."""
+    return subprocess.call([sys.executable, os.path.join(ROOT, script), *args], cwd=DATA)
 
 
 def has_broker_files():
-    base = os.path.join(ROOT, "InputFiles")
+    base = os.path.join(DATA, "InputFiles")
     if not os.path.isdir(base):
         return False
     skip = {"manual_stock_additions.csv", "isin_to_ticker.csv"}
@@ -59,7 +61,16 @@ def open_browser_when_ready(timeout_s=600):
 
 
 def main():
-    args = set(sys.argv[1:])
+    global DATA
+    argv = sys.argv[1:]
+    if "--data" in argv:
+        i = argv.index("--data")
+        if i + 1 >= len(argv) or not os.path.isdir(argv[i + 1]):
+            print("--data needs an existing folder")
+            return 2
+        DATA = os.path.abspath(argv[i + 1])
+        del argv[i:i + 2]
+    args = set(argv)
     unknown = args - {"--skip-prices", "--force", "--no-browser"}
     if unknown:
         print(__doc__)
@@ -71,7 +82,7 @@ def main():
         return 1
 
     step("1/3 Checking the setup (check_setup.py)")
-    if run("check_setup.py") != 0 and "--force" not in args:
+    if run("check_setup.py", "--data", DATA) != 0 and "--force" not in args:
         print("\nStopped: fix the FAIL items above, then run again (or use --force to continue anyway).")
         return 1
 

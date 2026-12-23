@@ -53,3 +53,6 @@ __pycache__/
 /BACKLOG.md
 *.bak
 *.bak_*
+
+# Demo data folder created by make_demo.py
+/demo/

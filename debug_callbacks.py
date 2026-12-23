@@ -1,10 +1,14 @@
 """Debug harness: call every Dash callback of overview_free.py for each person option and
 report which ones raise. The data pipeline (main) is disabled, existing datasets are used.
-Usage: py -3 debug_callbacks.py [Person_2 Combined ...]"""
+Usage: py -3 debug_callbacks.py [--data DIR] [Person_2 Combined ...]"""
 import os, sys, traceback, warnings
 warnings.filterwarnings("ignore")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-os.chdir(os.path.dirname(os.path.abspath(__file__)))
+_args = sys.argv[1:]
+if "--data" in _args:                 # another data folder, e.g. demo
+    _i = _args.index("--data"); os.chdir(os.path.abspath(_args[_i + 1])); del _args[_i:_i + 2]
+else:
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
 import main_pandas_exceptions as mpe
 mpe.main = lambda cwd: None          # skip the pipeline on import
 import overview_free as ov            # noqa: E402
@@ -26,7 +30,7 @@ def walk(c):
 walk(app.layout() if callable(app.layout) else app.layout)
 
 PERSON_IDS = {"person_selector", "investment_person_selector"}
-targets = sys.argv[1:] or [p for p in ov._persons if p != ov._persons[0]] + ["Combined", ov._persons[0]]
+targets = _args or [p for p in ov._persons if p != ov._persons[0]] + ["Combined", ov._persons[0]]
 for person in targets:
     print(f"\n===== {person}")
     ok = bad = 0

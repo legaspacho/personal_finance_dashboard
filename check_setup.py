@@ -1,8 +1,9 @@
 """Check the dashboard setup and explain how to fix each problem.
 
 Read-only: this script never creates or changes files.
-Usage:  py -3 check_setup.py            (all checks)
-        py -3 check_setup.py --offline  (skip the Yahoo Finance check)
+Usage:  py -3 check_setup.py               (all checks)
+        py -3 check_setup.py --offline     (skip the Yahoo Finance check)
+        py -3 check_setup.py --data DIR    (check another data folder, e.g. demo)
 Exit code 1 if a problem would stop the pipeline (FAIL), 0 otherwise.
 """
 import importlib.metadata as md
@@ -12,8 +13,9 @@ import re
 import sys
 from datetime import datetime
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-INPUT = os.path.join(ROOT, "InputFiles")
+ROOT = os.path.dirname(os.path.abspath(__file__))   # code folder (requirements.txt)
+DATA = ROOT                                         # data folder (InputFiles/, datasets/), see --data
+INPUT = os.path.join(DATA, "InputFiles")
 BANK_DIRS = ["neon", "ZKB", "swisscard", "Postfinance"]
 REQUIRED_DIRS = ["neon", "swisscard", "Degiro", "Degiro_deposit", "IB",
                  "Postfinance", "ZKB", "Flags", "Initialisation", "Exception_csv"]
@@ -313,9 +315,17 @@ def check_yahoo(r):
 
 
 def main():
+    global DATA, INPUT
     offline = "--offline" in sys.argv
+    if "--data" in sys.argv:
+        i = sys.argv.index("--data")
+        if i + 1 >= len(sys.argv):
+            print("--data needs a folder")
+            return 2
+        DATA = os.path.abspath(sys.argv[i + 1])
+        INPUT = os.path.join(DATA, "InputFiles")
     r = Report()
-    print(f"Setup check for {ROOT}")
+    print(f"Setup check for {DATA}")
     check_python(r)
     if importlib.util.find_spec("pandas") is None:
         print("\npandas is missing, cannot check data files. Run: py -3 -m pip install -r requirements.txt")
@@ -339,7 +349,7 @@ def main():
         any_brokers |= b
     if not offline:
         check_yahoo(r)
-    ds = os.path.join(ROOT, "datasets")
+    ds = os.path.join(DATA, "datasets")
     r.section("Summary")
     print(f"  {r.n['OK']} OK, {r.n['WARN']} warnings, {r.n['FAIL']} failures")
     if r.n["FAIL"]:

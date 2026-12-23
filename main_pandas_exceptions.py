@@ -48,7 +48,7 @@ def ensure_project_structure(cwd):
         "flag_restaurant", "flag_salary", "flag_sport", "flag_taxes",
         "flag_transportation", "flag_twint",
     ]
-    starter_dir = os.path.join(cwd, "InputFiles", "example_data", "Flags")
+    starter_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "InputFiles", "example_data", "Flags")
     for f in flag_files:
         p = os.path.join(person_dir, "Flags", f"{f}.csv")
         if not os.path.exists(p):
