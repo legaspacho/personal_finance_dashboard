@@ -16,6 +16,7 @@ import pandas as pd
 from dash import Input, Output, State, dcc, html, no_update
 from dash.dash_table import DataTable
 
+import corrections as corr
 import main_pandas_exceptions as mpe
 
 CODE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -272,6 +273,64 @@ def build_tab(cwd, persons):
             ]),
             html.Div(id="dt_add_msg", style={**MUTED, "marginTop": "8px"}),
         ]),
+        html.Div(style=CARD, children=[
+            html.H5("Move a transaction to another month (manual correction)", className="text-white"),
+            html.Div("For a clean net per month, e.g. holiday refunds received after the holiday month. "
+                     "Select one transaction (person above), choose the month it should count in (it is then dated the 1st of that month), preview, then save. "
+                     "The preview runs the full categorisation on a copy of your files and only allows the rule if exactly "
+                     "this transaction moves. Saving appends one line to Exception_csv/categorization_exceptions.csv "
+                     "(a backup is made first).", style=MUTED),
+            DataTable(id="dt_tx", data=[], page_size=10, sort_action="native", filter_action="native",
+                      row_selectable="single", selected_rows=[],
+                      columns=[{"name": n, "id": i} for n, i in [("Date", "date"), ("Description", "Description_original"),
+                                                                ("Amount", "Amount"), ("Category", "category")]],
+                      style_table={"marginTop": "10px"}, **TABLE_STYLE),
+            html.Div(style={"display": "flex", "gap": "10px", "alignItems": "center", "marginTop": "12px", "flexWrap": "wrap"}, children=[
+                html.Label("Count it in:", style=LABEL),
+                dcc.Dropdown(id="dt_mv_year", options=[], value=None, placeholder="year", clearable=False,
+                             style={"width": "110px", "color": "black"}),
+                dcc.Dropdown(id="dt_mv_month", options=[{"label": f"{m:02d}", "value": m} for m in range(1, 13)],
+                             value=None, placeholder="month", clearable=False, style={"width": "90px", "color": "black"}),
+                html.Label("Category (optional):", style=LABEL),
+                dcc.Dropdown(id="dt_mv_cat", options=[], value=None, placeholder="keep current", style={"width": "180px", "color": "black"}),
+                html.Label("Memo:", style=LABEL),
+                dcc.Input(id="dt_mv_memo", type="text", value="", placeholder="e.g. refund Lisbon trip", style={"width": "220px"}),
+                html.Button("Preview (dry run)", id="dt_mv_preview", n_clicks=0,
+                            style={"backgroundColor": "#119dff", "color": "white", "border": "none", "padding": "6px 14px", "borderRadius": "4px"}),
+                html.Button("Save rule", id="dt_mv_save", n_clicks=0, disabled=True,
+                            style={"backgroundColor": "#00a86b", "color": "white", "border": "none", "padding": "6px 14px", "borderRadius": "4px"}),
+            ]),
+            dcc.Store(id="dt_mv_candidate"), dcc.Store(id="dt_mv_saved"),
+            dcc.Loading(html.Div(id="dt_mv_msg", style={**MUTED, "marginTop": "8px"}), type="dot"),
+            html.H6("Rename", className="text-white", style={"marginTop": "18px"}),
+            html.Div("Give the selected transaction, or every transaction whose description contains a text, a clearer name "
+                     "(e.g. 'Cash withdraw'). Date, amount and category stay as they are, and renamed transactions leave the "
+                     "uncategorised list above. The preview shows how many transactions are renamed; saving appends one rule "
+                     "to the same file. A transaction can be handled by one rule only (move or rename), the first one in the file.", style=MUTED),
+            html.Div(style={"display": "flex", "gap": "10px", "alignItems": "center", "marginTop": "8px", "flexWrap": "wrap"}, children=[
+                html.Label("New name:", style=LABEL),
+                dcc.Input(id="dt_rn_name", type="text", value="", placeholder="e.g. Cash withdraw", style={"width": "200px"}),
+                dcc.RadioItems(id="dt_rn_scope", value="one", inline=True, labelStyle={**LABEL, "marginRight": "10px"},
+                               inputStyle={"marginRight": "4px"},
+                               options=[{"label": "this transaction", "value": "one"},
+                                        {"label": "all transactions containing:", "value": "all"}]),
+                dcc.Input(id="dt_rn_pattern", type="text", value="", placeholder="text to match", style={"width": "220px"}),
+                html.Label("Memo:", style=LABEL),
+                dcc.Input(id="dt_rn_memo", type="text", value="", style={"width": "160px"}),
+                html.Button("Preview (dry run)", id="dt_rn_preview", n_clicks=0, style={"backgroundColor": "#119dff", "color": "white", "border": "none", "padding": "6px 14px", "borderRadius": "4px"}),
+                html.Button("Save rule", id="dt_rn_save", n_clicks=0, disabled=True, style={"backgroundColor": "#00a86b", "color": "white", "border": "none", "padding": "6px 14px", "borderRadius": "4px"}),
+            ]),
+            dcc.Store(id="dt_rn_candidate"),
+            dcc.Loading(html.Div(id="dt_rn_msg", style={**MUTED, "marginTop": "8px"}), type="dot"),
+            html.Div("Existing move and rename rules (in file order; the first matching rule wins):", style={**MUTED, "marginTop": "14px"}),
+            DataTable(id="dt_mv_rules", data=[], page_size=10,
+                      columns=[{"name": n, "id": i} for n, i in [("Line", "line"), ("Description contains", "description_substring"),
+                                                                ("Amount min", "amount_min"), ("Amount max", "amount_max"),
+                                                                ("Year", "year_min"), ("Month", "month_min"), ("Date from", "date_min"),
+                                                                ("Date to", "date_max"), ("New month", "new_month"), ("New year", "new_year"),
+                                                                ("New category", "new_category"), ("New name", "new_description"), ("Memo", "Memo")]],
+                      **TABLE_STYLE),
+        ]),
     ])
 
 
@@ -315,6 +374,121 @@ def register_callbacks(app, cwd, persons, after_reload=None):
             return no_update, no_update
         msg = run_reload(cwd, "prices" in (opts or []), after_reload)
         return msg + " The page reloads in a moment.", datetime.now().isoformat()
+
+    # ---- manual corrections
+    def _selected_tx(selected, rows):
+        if not selected or not rows or selected[0] >= len(rows):
+            return None
+        return rows[selected[0]]
+
+    @app.callback(Output("dt_tx", "data"), Output("dt_tx", "selected_rows"), Output("dt_mv_year", "options"),
+                  Output("dt_mv_cat", "options"), Output("dt_mv_rules", "data"),
+                  Input("dt_person", "value"), Input("main-tabs", "value"), Input("dt_mv_saved", "data"))
+    def show_corrections(person, tab, _saved):
+        if tab != "tab-data" or not person:
+            return (no_update,) * 5
+        d = corr.load_transactions(cwd, person)
+        rows = d[["date", "year", "month", "day", "Description_original", "Amount", "category"]].sort_values(
+            "date", ascending=False).to_dict("records") if not d.empty else []
+        years = sorted(d["year"].dropna().astype(int).unique().tolist()) if not d.empty else []
+        if years:
+            years = list(range(years[0], max(years[-1], datetime.now().year) + 1))
+        cats = sorted(d["category"].dropna().astype(str).unique().tolist()) if not d.empty else []
+        rules = corr.existing_date_rules(pdir(person))
+        return rows, [], [{"label": str(y), "value": y} for y in years], [{"label": c, "value": c} for c in cats], rules
+
+    @app.callback(Output("dt_mv_year", "value"), Output("dt_mv_month", "value"),
+                  Input("dt_tx", "selected_rows"), State("dt_tx", "data"))
+    def prefill_month(selected, rows):
+        tx = _selected_tx(selected, rows)
+        if not tx:
+            return no_update, no_update
+        return int(tx["year"]), int(tx["month"])
+
+    # any change of the inputs invalidates a previous preview
+    @app.callback(Output("dt_mv_candidate", "data", allow_duplicate=True), Output("dt_mv_save", "disabled", allow_duplicate=True),
+                  Input("dt_tx", "selected_rows"), Input("dt_mv_year", "value"), Input("dt_mv_month", "value"),
+                  Input("dt_mv_cat", "value"), Input("dt_mv_memo", "value"), Input("dt_person", "value"),
+                  prevent_initial_call=True)
+    def invalidate(*_):
+        return None, True
+
+    @app.callback(Output("dt_mv_msg", "children"), Output("dt_mv_candidate", "data"), Output("dt_mv_save", "disabled"),
+                  Input("dt_mv_preview", "n_clicks"),
+                  State("dt_person", "value"), State("dt_tx", "selected_rows"), State("dt_tx", "data"),
+                  State("dt_mv_year", "value"), State("dt_mv_month", "value"), State("dt_mv_cat", "value"),
+                  State("dt_mv_memo", "value"), prevent_initial_call=True)
+    def preview(n, person, selected, rows, year, month, cat, memo):
+        tx = _selected_tx(selected, rows)
+        if not n or not person or not tx:
+            return "⚠️ Select a transaction first.", None, True
+        rule, err = corr.build_rule(tx, year, month, cat, memo)
+        if err:
+            return "⚠️ " + err, None, True
+        res = corr.dry_run(cwd, person, tx, rule)
+        if not res["ok"]:
+            return "⚠️ " + res["message"], None, True
+        months = "; ".join(f"{m['month']}: net {m['net_before']:,.2f} → {m['net_after']:,.2f} CHF" for m in res["months"])
+        cand = {"person": person, "rule": rule, "rules_hash": res["rules_hash"], "inputs_hash": res["inputs_hash"],
+                "tx": {k: tx[k] for k in ("year", "month", "day", "Amount", "Description_original")}}
+        return f"✅ {res['message']} {months}. Click 'Save rule' to keep it.", cand, False
+
+    @app.callback(Output("dt_mv_msg", "children", allow_duplicate=True), Output("dt_mv_save", "disabled", allow_duplicate=True),
+                  Output("dt_mv_candidate", "data", allow_duplicate=True), Output("dt_mv_saved", "data"),
+                  Input("dt_mv_save", "n_clicks"), State("dt_mv_candidate", "data"), State("dt_person", "value"),
+                  prevent_initial_call=True)
+    def save(n, cand, person):
+        if not n or not cand:
+            return no_update, True, no_update, no_update
+        if cand.get("person") != person:
+            return "⚠️ The person changed since the preview. Run the preview again.", True, None, no_update
+        ok, msg = corr.save_rule(pdir(person), cand["rule"], cand["rules_hash"], cand.get("inputs_hash"))
+        return ("✅ " if ok else "⚠️ ") + msg, True, None, (datetime.now().isoformat() if ok else no_update)
+
+    # ---- rename
+    @app.callback(Output("dt_rn_pattern", "value"), Input("dt_tx", "selected_rows"), State("dt_tx", "data"))
+    def prefill_pattern(selected, rows):
+        tx = _selected_tx(selected, rows)
+        return str(tx["Description_original"]) if tx else no_update
+
+    @app.callback(Output("dt_rn_candidate", "data", allow_duplicate=True), Output("dt_rn_save", "disabled", allow_duplicate=True),
+                  Input("dt_tx", "selected_rows"), Input("dt_rn_name", "value"), Input("dt_rn_scope", "value"),
+                  Input("dt_rn_pattern", "value"), Input("dt_rn_memo", "value"), Input("dt_person", "value"),
+                  prevent_initial_call=True)
+    def invalidate_rename(*_):
+        return None, True
+
+    @app.callback(Output("dt_rn_msg", "children"), Output("dt_rn_candidate", "data"), Output("dt_rn_save", "disabled"),
+                  Input("dt_rn_preview", "n_clicks"),
+                  State("dt_person", "value"), State("dt_tx", "selected_rows"), State("dt_tx", "data"),
+                  State("dt_rn_name", "value"), State("dt_rn_scope", "value"), State("dt_rn_pattern", "value"),
+                  State("dt_rn_memo", "value"), prevent_initial_call=True)
+    def preview_rename(n, person, selected, rows, name, scope, pattern, memo):
+        tx = _selected_tx(selected, rows)
+        if not n or not person:
+            return no_update, None, True
+        if scope != "all" and not tx:
+            return "⚠️ Select a transaction first (or choose 'all transactions containing').", None, True
+        rule, err = corr.build_rename(tx, name, scope, pattern, memo)
+        if err:
+            return "⚠️ " + err, None, True
+        res = corr.dry_run_rename(cwd, person, tx, rule)
+        if not res["ok"]:
+            return "⚠️ " + res["message"], None, True
+        cand = {"person": person, "rule": rule, "rules_hash": res["rules_hash"], "inputs_hash": res["inputs_hash"]}
+        return f"✅ {res['message']} Click 'Save rule' to keep it.", cand, False
+
+    @app.callback(Output("dt_rn_msg", "children", allow_duplicate=True), Output("dt_rn_save", "disabled", allow_duplicate=True),
+                  Output("dt_rn_candidate", "data", allow_duplicate=True), Output("dt_mv_saved", "data", allow_duplicate=True),
+                  Input("dt_rn_save", "n_clicks"), State("dt_rn_candidate", "data"), State("dt_person", "value"),
+                  prevent_initial_call=True)
+    def save_rename(n, cand, person):
+        if not n or not cand:
+            return no_update, True, no_update, no_update
+        if cand.get("person") != person:
+            return "⚠️ The person changed since the preview. Run the preview again.", True, None, no_update
+        ok, msg = corr.save_rule(pdir(person), cand["rule"], cand["rules_hash"], cand.get("inputs_hash"))
+        return ("✅ " if ok else "⚠️ ") + msg, True, None, (datetime.now().isoformat() if ok else no_update)
 
     # Reload the page so every chart, dropdown and the slider use the new data
     app.clientside_callback(

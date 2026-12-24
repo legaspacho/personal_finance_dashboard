@@ -243,6 +243,10 @@ Date,Symbol,Quantity,Asset Category,Currency
 ```
 - Useful for corporate actions, stock splits, or positions transferred from other brokers
 
+**Moving a transaction to another month** (`new_month` / `new_year`): the moved transaction is dated the 1st of its new month, so any day works (e.g. 31 January moved to February). The *Data & categories* tab can write such a rule for you, after a dry run of the full categorisation.
+
+**Renaming** (`new_description`): give one transaction, or all transactions containing a text, a clearer name; date, amount and category stay. Also available in the *Data & categories* tab, with the same dry run. Only the first matching rule applies to a transaction.
+
 ## 📁 Repository Structure
 
 ```
