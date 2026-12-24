@@ -243,7 +243,8 @@ def read_flags(person_dir):
     
 
 
-def apply_exceptions(person_dir, df_all):
+def apply_exceptions(person_dir, df_all, handled=None):
+    """handled: optional set; receives the index of every row whose description or category a rule set."""
     exceptions_path = os.path.join(person_dir, 'Exception_csv', 'categorization_exceptions.csv')
     
     if os.path.exists(exceptions_path):
@@ -345,6 +346,8 @@ def apply_exceptions(person_dir, df_all):
                         continue
 
                 # --- Apply changes ---
+                if handled is not None and (pd.notna(rule["new_description"]) or pd.notna(rule["new_category"])):
+                    handled.add(index)
                 if pd.notna(rule["new_description"]):
                     df_all.at[index, "Description"] = rule["new_description"]
                 if pd.notna(rule["new_category"]):
@@ -353,6 +356,10 @@ def apply_exceptions(person_dir, df_all):
                     df_all.at[index, "month"] = int(rule["new_month"])
                 if pd.notna(rule["new_year"]):
                     df_all.at[index, "year"] = int(rule["new_year"])
+                if pd.notna(rule["new_month"]) or pd.notna(rule["new_year"]):
+                    # a moved transaction counts on the 1st of its new month: only the month matters,
+                    # and the original day may not exist there (31 Jan -> Feb would crash)
+                    df_all.at[index, "Date"] = df_all.at[index, "Date"].replace(day=1)
 
                 break  # Stop at first matching rule
 
@@ -693,10 +700,14 @@ def categorise(person_dir, df_all):
         if not skip and index in df_all.index and df_all.loc[index, "category"] == "others":
             unmatched_idx.append(index)
 
-    _write_unmatched_report(person_dir, df_all, unmatched_idx)
+    # snapshot of the unmatched rows as the flags saw them (before exception rules rename or move them)
+    unmatched_snapshot = df_all.loc[[i for i in unmatched_idx if i in df_all.index], ["Date", "Amount", "Description"]].copy()
 
     df_all["Date"] = pd.to_datetime(dict(year=df_all.year, month=df_all.month, day=df_all.Date.dt.day))
-    df_all = apply_exceptions(person_dir, df_all)
+    handled = set()
+    df_all = apply_exceptions(person_dir, df_all, handled)
+    # report only rows that no exception rule renamed or recategorised either
+    _write_unmatched_report(person_dir, unmatched_snapshot, [i for i in unmatched_snapshot.index if i not in handled])
     df_all["Date"] = pd.to_datetime(dict(year=df_all.year, month=df_all.month, day=df_all.Date.dt.day))
     #print(df_all[df_all["Description"].str.lower().str.contains("ilham")])
 
