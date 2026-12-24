@@ -674,6 +674,7 @@ tab_finance = html.Div(
                                         data=[],  # Dynamically loading data here
                                         editable=False,
                                         filter_action='native',  # Enable column search functionality
+                                        filter_options={'case': 'insensitive'},  # typing in lower case also finds UPPER CASE
                                         page_size=18,
                                         sort_action='native',  # Enable user to sort columns interactively
                                         style_header={  # Styling the header row
@@ -2796,7 +2797,6 @@ def update_portfolio_ib(stock_details, person):
         df_merged[["stock_chf_tot", "stock_usd_tot"]] = df_merged[["stock_chf_tot", "stock_usd_tot"]].ffill()
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=df_merged["Date"], y=df_merged["total_chf"], name="Portfolio CHF"))
-        fig.add_trace(go.Scatter(x=df_merged["Date"], y=df_merged["total_chf_constant"], name="Portfolio USD"))
         fig.add_trace(go.Scatter(x=df_merged["Date"], y=df_merged["Amount_cum"], name="Invested"))
         fig.add_trace(go.Scatter(x=df_merged["Date"], y=df_merged["stock_chf_tot"], name="VT CHF"))
         fig.add_trace(go.Scatter(x=df_merged["Date"], y=df_merged["Dividends_tot"], name="Dividends", yaxis="y2"))

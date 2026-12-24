@@ -257,6 +257,7 @@ def build_tab(cwd, persons):
                              value=plist[0] if plist else None, clearable=False, style={"width": "160px", "color": "black"}),
             ]),
             DataTable(id="dt_unmatched", data=[], page_size=15, sort_action="native", filter_action="native",
+                      filter_options={"case": "insensitive"},
                       row_selectable="single", selected_rows=[],
                       columns=[{"name": n, "id": i} for n, i in [("Pattern", "pattern"), ("Count", "count"),
                                                                 ("Total CHF", "total_amount"), ("Last date", "last_date"),
@@ -281,6 +282,7 @@ def build_tab(cwd, persons):
                      "this transaction moves. Saving appends one line to Exception_csv/categorization_exceptions.csv "
                      "(a backup is made first).", style=MUTED),
             DataTable(id="dt_tx", data=[], page_size=10, sort_action="native", filter_action="native",
+                      filter_options={"case": "insensitive"},
                       row_selectable="single", selected_rows=[],
                       columns=[{"name": n, "id": i} for n, i in [("Date", "date"), ("Description", "Description_original"),
                                                                 ("Amount", "Amount"), ("Category", "category")]],

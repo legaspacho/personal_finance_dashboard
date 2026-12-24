@@ -709,7 +709,6 @@ def categorise(person_dir, df_all):
     # report only rows that no exception rule renamed or recategorised either
     _write_unmatched_report(person_dir, unmatched_snapshot, [i for i in unmatched_snapshot.index if i not in handled])
     df_all["Date"] = pd.to_datetime(dict(year=df_all.year, month=df_all.month, day=df_all.Date.dt.day))
-    #print(df_all[df_all["Description"].str.lower().str.contains("ilham")])
 
     return df_all
 

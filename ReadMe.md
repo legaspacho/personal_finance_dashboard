@@ -176,7 +176,7 @@ Date,Amount,...,Description,...,category
 
 Edit CSV files in `InputFiles/Person_1/Flags/`. On first run, missing flag files are created from the starter lists in `InputFiles/example_data/Flags/` (common Swiss merchants such as Migros, Coop, SBB, Swisscom), so most transactions are categorized from day one. Each file contains one keyword per line (no header). A transaction is categorized if its description contains any keyword from the flag file (case-insensitive).
 
-- **Regex flags**: a line starting with `re:` is a regular expression, e.g. `re:swiss\d{8}` matches `SWISS7242351329178`. Lines cannot contain commas, so write `\d{8}` rather than `\d{8,}`.
+- **Regex flags**: a line starting with `re:` is a regular expression, e.g. `re:swiss\d{8}` matches `SWISS12345678`. Lines cannot contain commas, so write `\d{8}` rather than `\d{8,}`.
 - Upper/lower case does not matter, in any flag file.
 - **Subject rule**: a transaction that no keyword matched (still "others") is matched once more on its *Subject* (e.g. Neon's subject "Flight Lisbon" -> holidays via `flight`). It never overrides a category that is already set.
 - **In the dashboard**: the *Data & categories* tab lists uncategorised descriptions, lets you add a keyword to a flag file in one click, shows how recent each data source is, and reloads the data without restarting.
